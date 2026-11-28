@@ -1,0 +1,45 @@
+name: build-typefree-custom
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK and SDK components
+        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Disable update check and set final version
+        run: |
+          sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=82/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-final/' gradle.properties
+
+      - name: Fetch librime and Boost
+        run: bash rime/src/main/cpp/fetch_librime_deps.sh
+
+      - name: Fetch sherpa-onnx and llama.cpp
+        run: bash scripts/fetch_offline_deps.sh
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleStandardRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TypeFree-3.9.3-final
+          path: app/build/outputs/apk/standard/release/*.apk
+          if-no-files-found: error
