@@ -38,7 +38,7 @@ jobs:
               pure = z.read("wubi86.schema.yaml").decode("utf-8")
           predictor = "\n".join(["", "predictor:", "  db: predict.db", "  max_candidates: 8", "  max_iterations: 1", ""])
           if "\npredictor:\n" not in pure:
-              pure = pure.rstrip("\n") + "\n" + predictor
+                    pure = pure.replace("  enable_completion: false\n", "  enable_completion: true\n", 1)
           mix = pure
           if "- predictor\n" not in mix:
               mix = mix.replace("  processors:\n    - ascii_composer\n", "  processors:\n    - predictor\n    - ascii_composer\n", 1)
