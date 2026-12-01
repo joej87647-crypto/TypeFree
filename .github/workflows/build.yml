@@ -80,9 +80,8 @@ jobs:
 
           with zipfile.ZipFile(ZIP) as z:
               s = z.read("wubi86.schema.yaml").decode("utf-8")
-          probes = ["    - predictor\n", "    - predict_translator\n", "    - script_translator@pinyin\n",
-                    "auto_select: false", "max_code_length: 24", "initial_quality: -1.0", "db: predict.db"]
-          for p in probes:
+          for p in ["    - predictor\n", "    - predict_translator\n", "    - script_translator@pinyin\n",
+                    "auto_select: false", "max_code_length: 24", "initial_quality: -1.0", "db: predict.db"]:
               ok = p in s
               print(("  OK   " if ok else "  FAIL ") + p.strip())
               if not ok:
@@ -90,11 +89,33 @@ jobs:
           print("wubi86 patched: mixed input + wubi first + prediction")
           PY
 
+      - name: Fix prediction after candidate commit
+        run: |
+          python3 - <<'PY'
+          import sys
+
+          p = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
+          s = open(p, encoding="utf-8").read()
+
+          old = "                val stillComposing = result.remainComposing || isComposing\n                syncEngineStateToUi()"
+          new = "                syncEngineStateToUi()\n                val stillComposing = result.remainComposing"
+
+          if new in s:
+              print("already patched")
+              raise SystemExit(0)
+          if old not in s:
+              sys.exit("TypingController commit branch not found")
+
+          s = s.replace(old, new, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("TypingController patched")
+          PY
+
       - name: Disable update check and set final version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=83/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=84/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi2/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -110,6 +131,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi
+          name: TypeFree-3.9.3-wubi2
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
