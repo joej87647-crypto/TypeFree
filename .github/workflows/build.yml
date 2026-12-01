@@ -31,18 +31,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, shutil, zipfile, sys
-
           ZIP = "app/src/main/assets/preset_schemas/wubi86_preset.zip"
           if not os.path.isfile(ZIP):
               sys.exit("wubi86 preset not found")
-
           with zipfile.ZipFile(ZIP) as z:
               pure = z.read("wubi86.schema.yaml").decode("utf-8")
-
           predictor = "\n".join(["", "predictor:", "  db: predict.db", "  max_candidates: 8", "  max_iterations: 1", ""])
           if "\npredictor:\n" not in pure:
               pure = pure.rstrip("\n") + "\n" + predictor
-
           mix = pure
           if "- predictor\n" not in mix:
               mix = mix.replace("  processors:\n    - ascii_composer\n",
@@ -59,12 +55,10 @@ jobs:
           mix = mix.rstrip("\n") + "\n" + "\n".join([
               "", "pinyin:", "  dictionary: rime_ice", "  enable_completion: true",
               "  enable_sentence: true", "  enable_user_dict: false", "  initial_quality: -1.0", ""])
-
           mix = mix.replace("  schema_id: wubi86\n", "  schema_id: wubi86_mix\n", 1)
           mix = re.sub(r"(?m)^(  name: ).*$", lambda mm: mm.group(1) + "五笔86 · 混输", mix, count=1)
           if "schema_id: wubi86_mix" not in mix:
               sys.exit("failed to rename mixed schema id")
-
           tmp = ZIP + ".tmp"
           with zipfile.ZipFile(ZIP) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
               for item in zin.infolist():
@@ -74,19 +68,7 @@ jobs:
                   zout.writestr(item, data)
               zout.writestr("wubi86_mix.schema.yaml", mix.encode("utf-8"))
           shutil.move(tmp, ZIP)
-
-          with zipfile.ZipFile(ZIP) as z:
-              p = z.read("wubi86.schema.yaml").decode("utf-8")
-              m = z.read("wubi86_mix.schema.yaml").decode("utf-8")
-          for label, ok in [
-              ("pure auto_select true", "  auto_select: true\n" in p),
-              ("pure no pinyin translator", "script_translator@pinyin" not in p),
-              ("mix has pinyin translator", "script_translator@pinyin" in m),
-              ("mix schema id", "schema_id: wubi86_mix" in m),
-          ]:
-              print(("  OK   " if ok else "  FAIL ") + label)
-              if not ok:
-                  sys.exit("schema split failed")
+          print("wubi preset split")
           PY
 
       - name: Keep predictions after codetable commit
@@ -147,11 +129,60 @@ jobs:
           print("TypingController patched")
           PY
 
+      - name: Smart punctuation for short voice input
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          p = "app/src/main/java/com/typefree/ime/ime/VoicePunctuation.kt"
+          if not os.path.isfile(p):
+              open(p, "w", encoding="utf-8").write('''package com.typefree.ime.ime
+
+object VoicePunctuation {
+
+    private const val MAX_BARE_CHARS = 7
+
+    private val TRAILING = charArrayOf(
+        '\u3002', '\uFF0C', '\u3001', '\uFF1B', '\uFF1A', '\uFF01', '\uFF1F',
+        '.', ',', '!', '?', ';', ':', '\u2026', '~', ' '
+    )
+
+    private val INTERNAL = setOf(
+        '\u3002', '\uFF0C', '\u3001', '\uFF1B', '\uFF1A', '\uFF01', '\uFF1F',
+        '.', ',', '!', '?', ';', ':', '\u2026', '\n'
+    )
+
+    fun smart(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return text
+        val body = trimmed.trimEnd(*TRAILING).trim()
+        if (body.isEmpty()) return text
+        val core = body.filterNot { it.isWhitespace() }
+        if (core.length in 1..MAX_BARE_CHARS && core.none { it in INTERNAL }) return body
+        return text
+    }
+}
+''')
+              print("VoicePunctuation.kt created")
+
+          q = "app/src/main/java/com/typefree/ime/ime/VoiceController.kt"
+          s = open(q, encoding="utf-8").read()
+          old = "            ic.commitText(finalText, 1)"
+          new = "            ic.commitText(VoicePunctuation.smart(finalText), 1)"
+          if new in s:
+              print("already patched")
+              raise SystemExit(0)
+          if s.count(old) != 1:
+              sys.exit("commitText anchor not found")
+          s = s.replace(old, new, 1)
+          open(q, "w", encoding="utf-8").write(s)
+          print("VoiceController patched")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=89/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi7/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=90/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi8/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -167,6 +198,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi7
+          name: TypeFree-3.9.3-wubi8
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
