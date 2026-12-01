@@ -41,22 +41,18 @@ jobs:
               pure = pure.rstrip("\n") + "\n" + predictor
           mix = pure
           if "- predictor\n" not in mix:
-              mix = mix.replace("  processors:\n    - ascii_composer\n",
-                                "  processors:\n    - predictor\n    - ascii_composer\n", 1)
+              mix = mix.replace("  processors:\n    - ascii_composer\n", "  processors:\n    - predictor\n    - ascii_composer\n", 1)
           if "- predict_translator\n" not in mix:
-              mix = mix.replace("  translators:\n    - punct_translator\n",
-                                "  translators:\n    - predict_translator\n    - punct_translator\n", 1)
+              mix = mix.replace("  translators:\n    - punct_translator\n", "  translators:\n    - predict_translator\n    - punct_translator\n", 1)
           anchor = "    - table_translator@custom_phrase_user\n"
           if anchor not in mix:
               sys.exit("schema layout unexpected")
           mix = mix.replace(anchor, anchor + "    - script_translator@pinyin\n", 1)
           mix = mix.replace("  auto_select: true\n", "  auto_select: false\n", 1)
           mix = mix.replace("  max_code_length: 4\n", "  max_code_length: 24\n", 1)
-          mix = mix.rstrip("\n") + "\n" + "\n".join([
-              "", "pinyin:", "  dictionary: rime_ice", "  enable_completion: true",
-              "  enable_sentence: true", "  enable_user_dict: false", "  initial_quality: -1.0", ""])
+          mix = mix.rstrip("\n") + "\n" + "\n".join(["", "pinyin:", "  dictionary: rime_ice", "  enable_completion: true", "  enable_sentence: true", "  enable_user_dict: false", "  initial_quality: -1.0", ""])
           mix = mix.replace("  schema_id: wubi86\n", "  schema_id: wubi86_mix\n", 1)
-          mix = re.sub(r"(?m)^(  name: ).*$", lambda mm: mm.group(1) + "五笔86 · 混输", mix, count=1)
+          mix = re.sub(r"(?m)^(  name: ).*$", lambda mm: mm.group(1) + "\u4e94\u7b4686 \u00b7 \u6df7\u8f93", mix, count=1)
           if "schema_id: wubi86_mix" not in mix:
               sys.exit("failed to rename mixed schema id")
           tmp = ZIP + ".tmp"
@@ -68,7 +64,7 @@ jobs:
                   zout.writestr(item, data)
               zout.writestr("wubi86_mix.schema.yaml", mix.encode("utf-8"))
           shutil.move(tmp, ZIP)
-          print("wubi preset split")
+          print("wubi preset split into wubi86 + wubi86_mix")
           PY
 
       - name: Keep predictions after codetable commit
@@ -134,35 +130,37 @@ jobs:
           python3 - <<'PY'
           import os, sys
           p = "app/src/main/java/com/typefree/ime/ime/VoicePunctuation.kt"
-          if not os.path.isfile(p):
-              open(p, "w", encoding="utf-8").write('''package com.typefree.ime.ime
-
-object VoicePunctuation {
-
-    private const val MAX_BARE_CHARS = 7
-
-    private val TRAILING = charArrayOf(
-        '\u3002', '\uFF0C', '\u3001', '\uFF1B', '\uFF1A', '\uFF01', '\uFF1F',
-        '.', ',', '!', '?', ';', ':', '\u2026', '~', ' '
-    )
-
-    private val INTERNAL = setOf(
-        '\u3002', '\uFF0C', '\u3001', '\uFF1B', '\uFF1A', '\uFF01', '\uFF1F',
-        '.', ',', '!', '?', ';', ':', '\u2026', '\n'
-    )
-
-    fun smart(text: String): String {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return text
-        val body = trimmed.trimEnd(*TRAILING).trim()
-        if (body.isEmpty()) return text
-        val core = body.filterNot { it.isWhitespace() }
-        if (core.length in 1..MAX_BARE_CHARS && core.none { it in INTERNAL }) return body
-        return text
-    }
-}
-''')
-              print("VoicePunctuation.kt created")
+          lines = [
+              "package com.typefree.ime.ime",
+              "",
+              "object VoicePunctuation {",
+              "",
+              "    private const val MAX_BARE_CHARS = 7",
+              "",
+              "    private val TRAILING = charArrayOf(",
+              "        '\\u3002', '\\uFF0C', '\\u3001', '\\uFF1B', '\\uFF1A', '\\uFF01', '\\uFF1F',",
+              "        '.', ',', '!', '?', ';', ':', '\\u2026', '~', ' '",
+              "    )",
+              "",
+              "    private val INTERNAL = setOf(",
+              "        '\\u3002', '\\uFF0C', '\\u3001', '\\uFF1B', '\\uFF1A', '\\uFF01', '\\uFF1F',",
+              "        '.', ',', '!', '?', ';', ':', '\\u2026', '\\n'",
+              "    )",
+              "",
+              "    fun smart(text: String): String {",
+              "        val trimmed = text.trim()",
+              "        if (trimmed.isEmpty()) return text",
+              "        val body = trimmed.trimEnd(*TRAILING).trim()",
+              "        if (body.isEmpty()) return text",
+              "        val core = body.filterNot { it.isWhitespace() }",
+              "        if (core.length in 1..MAX_BARE_CHARS && core.none { it in INTERNAL }) return body",
+              "        return text",
+              "    }",
+              "}",
+              "",
+          ]
+          open(p, "w", encoding="utf-8").write("\n".join(lines))
+          print("VoicePunctuation.kt written")
 
           q = "app/src/main/java/com/typefree/ime/ime/VoiceController.kt"
           s = open(q, encoding="utf-8").read()
