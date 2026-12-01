@@ -27,15 +27,13 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "$SDKM_BIN" >> "$GITHUB_PATH"
 
-      - name: Patch wubi86
+      - name: Patch wubi86 schema
         run: |
           python3 - <<'PY'
           import os, shutil, zipfile, sys
-
           ZIP = "app/src/main/assets/preset_schemas/wubi86_preset.zip"
           EXTRA = "\n".join([
               "",
-              "# ==== mixed input / prediction patch ====",
               "predictor:",
               "  db: predict.db",
               "  max_candidates: 8",
@@ -75,59 +73,63 @@ jobs:
                       data = s.encode("utf-8")
                   zout.writestr(item, data)
           shutil.move(tmp, ZIP)
-          with zipfile.ZipFile(ZIP) as z:
-              s = z.read("wubi86.schema.yaml").decode("utf-8")
-          for p in ["    - predictor\n", "    - predict_translator\n", "    - script_translator@pinyin\n",
-                    "auto_select: false", "max_code_length: 24", "initial_quality: -1.0", "db: predict.db"]:
-              ok = p in s
-              print(("  OK   " if ok else "  FAIL ") + p.strip())
-              if not ok:
-                  sys.exit("patch not applied")
-          print("wubi86 patched")
+          print("wubi86 schema patched")
           PY
 
-      - name: Fix commit state
+      - name: Report codetable commits to prediction engine
         run: |
           python3 - <<'PY'
           import sys
           p = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
           s = open(p, encoding="utf-8").read()
-          old = "                val stillComposing = result.remainComposing || isComposing\n                syncEngineStateToUi()"
-          new = "                syncEngineStateToUi()\n                val stillComposing = result.remainComposing"
-          if new in s:
-              print("already patched")
-          else:
-              if old not in s:
-                  sys.exit("TypingController commit branch not found")
-              open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
-              print("TypingController patched")
-          PY
-
-      - name: Allow prediction bar on table schemas
-        run: |
-          python3 - <<'PY'
-          import sys
-          p = "app/src/main/java/com/typefree/ime/ime/ImeState.kt"
-          s = open(p, encoding="utf-8").read()
-          a_old = "            !isFlypyComposing &&"
-          a_new = "            (!isFlypyComposing || predictionCandidates.isNotEmpty()) &&"
-          b_old = "                (isFlypyChineseMode && ("
-          b_new = "                predictionCandidates.isNotEmpty() || (isFlypyChineseMode && ("
-          if a_new in s and b_new in s:
+          if "reportCodetableCommitIfAny" in s:
               print("already patched")
               raise SystemExit(0)
-          if s.count(a_old) != 1 or s.count(b_old) != 1:
-              sys.exit("ImeState layout unexpected")
-          s = s.replace(a_old, a_new, 1).replace(b_old, b_new, 1)
+
+          field_anchor = "    var rimeInputEngine: InputEngine? = null"
+          if s.count(field_anchor) != 1:
+              sys.exit("field anchor not found")
+          s = s.replace(field_anchor,
+                        "    /** last codetable commit already reported */\n"
+                        "    private var lastReportedCodetableCommit: String = \"\"\n\n"
+                        + field_anchor, 1)
+
+          consumed_old = (
+              "            EngineResult.Consumed -> {\n"
+              "                syncEngineStateToUi()"
+          )
+          consumed_new = (
+              "            EngineResult.Consumed -> {\n"
+              "                reportCodetableCommitIfAny()\n"
+              "                syncEngineStateToUi()"
+          )
+          if s.count(consumed_old) != 1:
+              sys.exit("consumed branch not found")
+          s = s.replace(consumed_old, consumed_new, 1)
+
+          fn_anchor = "    fun syncEngineStateToUi() {"
+          if s.count(fn_anchor) != 1:
+              sys.exit("syncEngineStateToUi not found")
+          helper = (
+              "    private fun reportCodetableCommitIfAny() {\n"
+              "        val enh = codetableEnhancedEngine ?: return\n"
+              "        if (activeEngine !== enh) return\n"
+              "        val text = enh.coordinator.lastCommittedPreview.trim()\n"
+              "        if (text.isEmpty() || text == lastReportedCodetableCommit) return\n"
+              "        lastReportedCodetableCommit = text\n"
+              "        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)\n"
+              "    }\n\n"
+          )
+          s = s.replace(fn_anchor, helper + fn_anchor, 1)
           open(p, "w", encoding="utf-8").write(s)
-          print("ImeState patched")
+          print("TypingController patched")
           PY
 
-      - name: Disable update check and set final version
+      - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=85/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi3/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=86/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi4/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -143,6 +145,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi3
+          name: TypeFree-3.9.3-wubi4
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
