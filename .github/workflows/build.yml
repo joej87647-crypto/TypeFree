@@ -27,7 +27,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           echo "$SDKM_BIN" >> "$GITHUB_PATH"
 
-      - name: Patch wubi86 (mixed pinyin input, wubi first, prediction)
+      - name: Patch wubi86
         run: |
           python3 - <<'PY'
           import os, shutil, zipfile, sys
@@ -49,10 +49,8 @@ jobs:
               "  initial_quality: -1.0",
               "",
           ])
-
           if not os.path.isfile(ZIP):
               sys.exit("wubi86 preset not found")
-
           tmp = ZIP + ".tmp"
           with zipfile.ZipFile(ZIP) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
               for item in zin.infolist():
@@ -77,7 +75,6 @@ jobs:
                       data = s.encode("utf-8")
                   zout.writestr(item, data)
           shutil.move(tmp, ZIP)
-
           with zipfile.ZipFile(ZIP) as z:
               s = z.read("wubi86.schema.yaml").decode("utf-8")
           for p in ["    - predictor\n", "    - predict_translator\n", "    - script_translator@pinyin\n",
@@ -86,36 +83,51 @@ jobs:
               print(("  OK   " if ok else "  FAIL ") + p.strip())
               if not ok:
                   sys.exit("patch not applied")
-          print("wubi86 patched: mixed input + wubi first + prediction")
+          print("wubi86 patched")
           PY
 
-      - name: Fix prediction after candidate commit
+      - name: Fix commit state
         run: |
           python3 - <<'PY'
           import sys
-
           p = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
           s = open(p, encoding="utf-8").read()
-
           old = "                val stillComposing = result.remainComposing || isComposing\n                syncEngineStateToUi()"
           new = "                syncEngineStateToUi()\n                val stillComposing = result.remainComposing"
-
           if new in s:
               print("already patched")
-              raise SystemExit(0)
-          if old not in s:
-              sys.exit("TypingController commit branch not found")
+          else:
+              if old not in s:
+                  sys.exit("TypingController commit branch not found")
+              open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+              print("TypingController patched")
+          PY
 
-          s = s.replace(old, new, 1)
+      - name: Allow prediction bar on table schemas
+        run: |
+          python3 - <<'PY'
+          import sys
+          p = "app/src/main/java/com/typefree/ime/ime/ImeState.kt"
+          s = open(p, encoding="utf-8").read()
+          a_old = "            !isFlypyComposing &&"
+          a_new = "            (!isFlypyComposing || predictionCandidates.isNotEmpty()) &&"
+          b_old = "                (isFlypyChineseMode && ("
+          b_new = "                predictionCandidates.isNotEmpty() || (isFlypyChineseMode && ("
+          if a_new in s and b_new in s:
+              print("already patched")
+              raise SystemExit(0)
+          if s.count(a_old) != 1 or s.count(b_old) != 1:
+              sys.exit("ImeState layout unexpected")
+          s = s.replace(a_old, a_new, 1).replace(b_old, b_new, 1)
           open(p, "w", encoding="utf-8").write(s)
-          print("TypingController patched")
+          print("ImeState patched")
           PY
 
       - name: Disable update check and set final version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=84/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi2/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=85/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi3/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -131,6 +143,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi2
+          name: TypeFree-3.9.3-wubi3
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
