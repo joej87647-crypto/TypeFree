@@ -76,65 +76,72 @@ jobs:
           print("wubi86 schema patched")
           PY
 
-      - name: Patch codetable commit reporting + debug logs
+      - name: Keep predictions after codetable commit
         run: |
           python3 - <<'PY'
           import sys
           p = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
           s = open(p, encoding="utf-8").read()
-          if "TFDBG" not in s:
-              fn = "    fun handleEngineResult(result: EngineResult) {"
-              if s.count(fn) != 1:
-                  sys.exit("handleEngineResult not found")
-              s = s.replace(fn, fn + "\n        android.util.Log.i(\"TFDBG\", \"engineResult=\" + (result::class.simpleName ?: \"?\") + \" composing=\" + isComposing)", 1)
-              field_anchor = "    var rimeInputEngine: InputEngine? = null"
-              if s.count(field_anchor) != 1:
-                  sys.exit("field anchor not found")
-              s = s.replace(field_anchor, "    private var lastReportedCodetableCommit: String = \"\"\n\n" + field_anchor, 1)
-              consumed_old = "            EngineResult.Consumed -> {\n                syncEngineStateToUi()"
-              consumed_new = "            EngineResult.Consumed -> {\n                reportCodetableCommitIfAny()\n                syncEngineStateToUi()"
-              if s.count(consumed_old) != 1:
-                  sys.exit("consumed branch not found")
-              s = s.replace(consumed_old, consumed_new, 1)
-              fn_anchor = "    fun syncEngineStateToUi() {"
-              if s.count(fn_anchor) != 1:
-                  sys.exit("syncEngineStateToUi not found")
-              helper = (
-                  "    private fun reportCodetableCommitIfAny() {\n"
-                  "        val enh = codetableEnhancedEngine ?: return\n"
-                  "        if (activeEngine !== enh) return\n"
-                  "        val text = enh.coordinator.lastCommittedPreview.trim()\n"
-                  "        android.util.Log.i(\"TFDBG\", \"codetableCommit=[\" + text + \"]\")\n"
-                  "        if (text.isEmpty() || text == lastReportedCodetableCommit) return\n"
-                  "        lastReportedCodetableCommit = text\n"
-                  "        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)\n"
-                  "    }\n\n"
-              )
-              s = s.replace(fn_anchor, helper + fn_anchor, 1)
-              open(p, "w", encoding="utf-8").write(s)
-              print("TypingController patched")
-          else:
-              print("TypingController already patched")
+          if "reportCodetableCommitIfAny" in s:
+              print("already patched")
+              raise SystemExit(0)
 
-          q = "app/src/main/java/com/typefree/ime/ime/predict/PredictionCoordinator.kt"
-          t = open(q, encoding="utf-8").read()
-          if "TFDBG" not in t:
-              m = "        val shouldRunAi = settings.aiCompletionEnabled && !effectiveIncognito() && isValid"
-              if t.count(m) != 1:
-                  sys.exit("shouldRunAi anchor not found")
-              t = t.replace(m,
-                            "        android.util.Log.i(\"TFDBG\", \"onWordCommitted text=[\" + trimmed + \"] composing=\" + isComposing + \" enabled=\" + settings.predictionEnabled + \" valid=\" + isValid + \" preds=\" + nextPredictions.size)\n\n" + m, 1)
-              open(q, "w", encoding="utf-8").write(t)
-              print("PredictionCoordinator instrumented")
-          else:
-              print("PredictionCoordinator already instrumented")
+          field_anchor = "    var rimeInputEngine: InputEngine? = null"
+          if s.count(field_anchor) != 1:
+              sys.exit("field anchor not found")
+          s = s.replace(field_anchor, "    private var lastReportedCodetableCommit: String = \"\"\n\n" + field_anchor, 1)
+
+          consumed_old = (
+              "            EngineResult.Consumed -> {\n"
+              "                syncEngineStateToUi()\n"
+              "                if (isComposing) {\n"
+              "                    predictionCoordinator.onComposingStarted()\n"
+              "                } else {\n"
+              "                    predictionCoordinator.dismissPredictions(resetChain = false)\n"
+              "                }\n"
+              "            }"
+          )
+          consumed_new = (
+              "            EngineResult.Consumed -> {\n"
+              "                syncEngineStateToUi()\n"
+              "                val wasCodetableCommit = reportCodetableCommitIfAny()\n"
+              "                if (!wasCodetableCommit) {\n"
+              "                    if (isComposing) {\n"
+              "                        predictionCoordinator.onComposingStarted()\n"
+              "                    } else {\n"
+              "                        predictionCoordinator.dismissPredictions(resetChain = false)\n"
+              "                    }\n"
+              "                }\n"
+              "            }"
+          )
+          if s.count(consumed_old) != 1:
+              sys.exit("consumed branch not found")
+          s = s.replace(consumed_old, consumed_new, 1)
+
+          fn_anchor = "    fun syncEngineStateToUi() {"
+          if s.count(fn_anchor) != 1:
+              sys.exit("syncEngineStateToUi not found")
+          helper = (
+              "    private fun reportCodetableCommitIfAny(): Boolean {\n"
+              "        val enh = codetableEnhancedEngine ?: return false\n"
+              "        if (activeEngine !== enh) return false\n"
+              "        val text = enh.coordinator.lastCommittedPreview.trim()\n"
+              "        if (text.isEmpty() || text == lastReportedCodetableCommit) return false\n"
+              "        lastReportedCodetableCommit = text\n"
+              "        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)\n"
+              "        return true\n"
+              "    }\n\n"
+          )
+          s = s.replace(fn_anchor, helper + fn_anchor, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("TypingController patched")
           PY
 
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=87/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi5/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=88/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi6/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -150,6 +157,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi5
+          name: TypeFree-3.9.3-wubi6
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
