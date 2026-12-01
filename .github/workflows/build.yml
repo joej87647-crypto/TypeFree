@@ -368,6 +368,165 @@ jobs:
                   print("    " + line.strip())
           PY
 
+      - name: Glass keycap opacity control
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[glass-alpha] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              changed = False
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[glass-alpha] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+                  changed = True
+              if changed:
+                  p.write_text(s, encoding="utf-8")
+              print("[glass-alpha] patched " + path)
+
+          MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
+          if "glassKeyCapAlpha" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
+              print("[glass-alpha] already patched")
+              raise SystemExit(0)
+
+          must(MODELS, [(
+              "    val themePreference: ThemePreference = ThemePreference.SYSTEM,",
+              "    val themePreference: ThemePreference = ThemePreference.SYSTEM,\n"
+              "    val glassKeyCapAlpha: Float = 0.91f, // 键盘键帽透明度 0.35..1.0",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
+              "                themePreference = parsed.themePreference ?: ThemePreference.SYSTEM,",
+              "                themePreference = parsed.themePreference ?: ThemePreference.SYSTEM,\n"
+              "                glassKeyCapAlpha = if (raw.contains(\"\\\"glassKeyCapAlpha\\\"\")) {\n"
+              "                    parsed.glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
+              "                } else {\n"
+              "                    0.91f\n"
+              "                },",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/ui/theme/Theme.kt", [
+              (
+                  "fun TypeFreeTheme(\n"
+                  "    themePreference: ThemePreference? = null,\n"
+                  "    appLanguage: String = AppStrings.LANG_SYSTEM,\n"
+                  "    darkTheme: Boolean = isSystemInDarkTheme(),\n"
+                  "    content: @Composable () -> Unit\n"
+                  ") {",
+                  "fun TypeFreeTheme(\n"
+                  "    themePreference: ThemePreference? = null,\n"
+                  "    appLanguage: String = AppStrings.LANG_SYSTEM,\n"
+                  "    darkTheme: Boolean = isSystemInDarkTheme(),\n"
+                  "    glassKeyCapAlpha: Float = 0.91f,\n"
+                  "    content: @Composable () -> Unit\n"
+                  ") {",
+              ),
+              (
+                  "    val colors = if (useDark) DarkColorPalette else LightColorPalette\n"
+                  "    val kbPalette = if (useDark) DarkKeyboardPalette else LightKeyboardPalette",
+                  "    val colors = if (useDark) DarkColorPalette else LightColorPalette\n"
+                  "    val baseKbPalette = if (useDark) DarkKeyboardPalette else LightKeyboardPalette\n"
+                  "    val safeGlassAlpha = glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
+                  "    val kbPalette = if (safeGlassAlpha >= 0.999f) {\n"
+                  "        baseKbPalette\n"
+                  "    } else {\n"
+                  "        baseKbPalette.copy(\n"
+                  "            keyCapBg = baseKbPalette.keyCapBg.copy(alpha = safeGlassAlpha),\n"
+                  "            keyCapSecondaryBg = baseKbPalette.keyCapSecondaryBg.copy(alpha = safeGlassAlpha)\n"
+                  "        )\n"
+                  "    }",
+              ),
+          ])
+
+          def wire(path):
+              p = pathlib.Path(path)
+              s = p.read_text(encoding="utf-8")
+              if "glassKeyCapAlpha = settings.glassKeyCapAlpha" in s:
+                  print("    skip " + path)
+                  return
+              pattern = re.compile(
+                  r"(TypeFreeTheme\(\n)(\s+)(themePreference = settings\.themePreference,\n)"
+                  r"(\s+)(appLanguage = settings\.appLanguage\n)"
+              )
+              def repl(m):
+                  return (m.group(1) + m.group(2) + m.group(3)
+                          + m.group(2) + "glassKeyCapAlpha = settings.glassKeyCapAlpha,\n"
+                          + m.group(4) + m.group(5))
+              s2, n = pattern.subn(repl, s, count=1)
+              if n != 1:
+                  sys.exit("[glass-alpha] TypeFreeTheme call not found in " + path)
+              p.write_text(s2, encoding="utf-8")
+              print("[glass-alpha] wired " + path)
+
+          wire("app/src/main/java/com/typefree/ime/MainActivity.kt")
+          wire("app/src/main/java/com/typefree/ime/ime/TypeFreeInputMethodService.kt")
+
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          anchor = (
+              "                        GeneralThemeOptionCard(\n"
+              "                            title = tr(\"跟随系统\", \"System\", \"跟隨系統\"),\n"
+              "                            subtitle = tr(\"日夜自适应\", \"Auto Day/Night\", \"日夜自適應\"),\n"
+              "                            preference = ThemePreference.SYSTEM,\n"
+              "                            selected = settings.themePreference == ThemePreference.SYSTEM,\n"
+              "                            onClick = {\n"
+              "                                repository.updateSettings { it.copy(themePreference = ThemePreference.SYSTEM) }\n"
+              "                            },\n"
+              "                            modifier = Modifier.weight(1f)\n"
+              "                        )\n"
+              "                    }"
+          )
+          slider = anchor + "\n\n" + (
+              "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
+              "                    var glassAlphaDraft by remember(settings.glassKeyCapAlpha) {\n"
+              "                        mutableFloatStateOf(settings.glassKeyCapAlpha)\n"
+              "                    }\n"
+              "                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {\n"
+              "                        Row(\n"
+              "                            modifier = Modifier.fillMaxWidth(),\n"
+              "                            horizontalArrangement = Arrangement.SpaceBetween,\n"
+              "                            verticalAlignment = Alignment.CenterVertically\n"
+              "                        ) {\n"
+              "                            Text(\n"
+              "                                text = tr(\"键帽透明度\", \"Keycap Opacity\", \"鍵帽透明度\"),\n"
+              "                                style = MaterialTheme.typography.titleMedium,\n"
+              "                                fontWeight = FontWeight.Bold\n"
+              "                            )\n"
+              "                            Text(\n"
+              "                                text = \"${(glassAlphaDraft * 100).roundToInt()}%\",\n"
+              "                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),\n"
+              "                                color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                            )\n"
+              "                        }\n"
+              "                        Text(\n"
+              "                            text = tr(\n"
+              "                                \"往左更通透，能透出键盘底色；100% 为不透明\",\n"
+              "                                \"Slide left for more transparency over the canvas; 100% is opaque\",\n"
+              "                                \"往左更通透，能透出鍵盤底色；100% 為不透明\"\n"
+              "                            ),\n"
+              "                            style = MaterialTheme.typography.bodySmall,\n"
+              "                            color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                        )\n"
+              "                        Slider(\n"
+              "                            value = glassAlphaDraft,\n"
+              "                            onValueChange = { glassAlphaDraft = it },\n"
+              "                            onValueChangeFinished = {\n"
+              "                                repository.updateSettings {\n"
+              "                                    it.copy(glassKeyCapAlpha = glassAlphaDraft)\n"
+              "                                }\n"
+              "                            },\n"
+              "                            valueRange = 0.35f..1f,\n"
+              "                            steps = 12\n"
+              "                        )\n"
+              "                    }"
+          )
+          must(SETTINGS, [(anchor, slider)])
+          print("[glass-alpha] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
