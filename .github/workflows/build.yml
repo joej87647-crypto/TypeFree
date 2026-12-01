@@ -38,7 +38,10 @@ jobs:
               pure = z.read("wubi86.schema.yaml").decode("utf-8")
           predictor = "\n".join(["", "predictor:", "  db: predict.db", "  max_candidates: 8", "  max_iterations: 1", ""])
           if "\npredictor:\n" not in pure:
-                    pure = pure.replace("  enable_completion: false\n", "  enable_completion: true\n", 1)
+              pure = pure.rstrip("\n") + "\n" + predictor
+          pure = pure.replace("  enable_completion: false\n", "  enable_completion: true\n", 1)
+          if "  enable_word_completion: true" not in pure:
+              pure = pure.replace("  enable_completion: true\n", "  enable_completion: true\n  enable_word_completion: true\n  spelling_hints: 20\n", 1)
           mix = pure
           if "- predictor\n" not in mix:
               mix = mix.replace("  processors:\n    - ascii_composer\n", "  processors:\n    - predictor\n    - ascii_composer\n", 1)
@@ -64,7 +67,17 @@ jobs:
                   zout.writestr(item, data)
               zout.writestr("wubi86_mix.schema.yaml", mix.encode("utf-8"))
           shutil.move(tmp, ZIP)
-          print("wubi preset split into wubi86 + wubi86_mix")
+          with zipfile.ZipFile(ZIP) as z:
+              p = z.read("wubi86.schema.yaml").decode("utf-8")
+          for label, ok in [
+              ("enable_completion true", "  enable_completion: true\n" in p),
+              ("enable_word_completion true", "  enable_word_completion: true" in p),
+              ("spelling_hints", "spelling_hints: 20" in p),
+          ]:
+              print(("  OK   " if ok else "  FAIL ") + label)
+              if not ok:
+                  sys.exit("completion patch failed")
+          print("wubi preset split + completion enabled")
           PY
 
       - name: Keep predictions after codetable commit
@@ -161,7 +174,6 @@ jobs:
           ]
           open(p, "w", encoding="utf-8").write("\n".join(lines))
           print("VoicePunctuation.kt written")
-
           q = "app/src/main/java/com/typefree/ime/ime/VoiceController.kt"
           s = open(q, encoding="utf-8").read()
           old = "            ic.commitText(finalText, 1)"
@@ -179,8 +191,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=90/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi8/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=91/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.3-wubi9/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -196,6 +208,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi8
+          name: TypeFree-3.9.3-wubi9
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
