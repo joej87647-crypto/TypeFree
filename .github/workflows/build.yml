@@ -1202,11 +1202,456 @@ jobs:
           print("[presets] done")
           PY
 
+      - name: Liquid glass optics
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[optics] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[optics] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[optics] patched " + path)
+
+          MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
+          if "glassRimStrength" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
+              print("[optics] already patched")
+              raise SystemExit(0)
+
+          must(MODELS, [(
+              "    val glassCanvasAlpha: Float = 1.0f, // 整块键盘背景不透明度 0.15..1.0",
+              "    val glassCanvasAlpha: Float = 1.0f, // 整块键盘背景不透明度 0.15..1.0\n"
+              "    val glassRimWidthDp: Float = 1.3f, // 高光线宽 dp 0.5..12\n"
+              "    val glassRimStrength: Int = 55, // 高光强度 % 0..100\n"
+              "    val glassMilk: Int = 5, // 乳白 % 0..100\n"
+              "    val glassCornerDp: Int = 22, // 键盘圆角 dp 0..48",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
+              "                glassCanvasAlpha = if (raw.contains(\"\\\"glassCanvasAlpha\\\"\")) {\n"
+              "                    parsed.glassCanvasAlpha.coerceIn(0.15f, 1.0f)\n"
+              "                } else {\n"
+              "                    1.0f\n"
+              "                },",
+              "                glassCanvasAlpha = if (raw.contains(\"\\\"glassCanvasAlpha\\\"\")) {\n"
+              "                    parsed.glassCanvasAlpha.coerceIn(0.15f, 1.0f)\n"
+              "                } else {\n"
+              "                    1.0f\n"
+              "                },\n"
+              "                glassRimWidthDp = if (raw.contains(\"\\\"glassRimWidthDp\\\"\")) {\n"
+              "                    parsed.glassRimWidthDp.coerceIn(0.5f, 12.0f)\n"
+              "                } else {\n"
+              "                    1.3f\n"
+              "                },\n"
+              "                glassRimStrength = if (raw.contains(\"\\\"glassRimStrength\\\"\")) {\n"
+              "                    parsed.glassRimStrength.coerceIn(0, 100)\n"
+              "                } else {\n"
+              "                    55\n"
+              "                },\n"
+              "                glassMilk = if (raw.contains(\"\\\"glassMilk\\\"\")) {\n"
+              "                    parsed.glassMilk.coerceIn(0, 100)\n"
+              "                } else {\n"
+              "                    5\n"
+              "                },\n"
+              "                glassCornerDp = if (raw.contains(\"\\\"glassCornerDp\\\"\")) {\n"
+              "                    parsed.glassCornerDp.coerceIn(0, 48)\n"
+              "                } else {\n"
+              "                    22\n"
+              "                },",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt", [
+              (
+                  "            .padding(horizontal = 6.dp)\n"
+                  "            .clip(RoundedCornerShape(22.dp))",
+                  "            .padding(horizontal = 6.dp)\n"
+                  "            .clip(RoundedCornerShape(settings.glassCornerDp.coerceIn(0, 48).dp))",
+              ),
+              (
+                  "                .background(palette.keyboardCanvas.copy(alpha = settings.glassCanvasAlpha.coerceIn(0.15f, 1f)))\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+                  "                .background(palette.keyboardCanvas.copy(alpha = settings.glassCanvasAlpha.coerceIn(0.15f, 1f)))\n"
+                  "                .background(\n"
+                  "                    androidx.compose.ui.graphics.Color.White.copy(\n"
+                  "                        alpha = settings.glassMilk.coerceIn(0, 100) / 100f * 0.30f\n"
+                  "                    )\n"
+                  "                )\n"
+                  "                .border(\n"
+                  "                    width = settings.glassRimWidthDp.coerceIn(0.5f, 12f).dp,\n"
+                  "                    color = androidx.compose.ui.graphics.Color.White.copy(\n"
+                  "                        alpha = settings.glassRimStrength.coerceIn(0, 100) / 100f\n"
+                  "                    ),\n"
+                  "                    shape = RoundedCornerShape(settings.glassCornerDp.coerceIn(0, 48).dp)\n"
+                  "                )\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+              ),
+          ])
+
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          tail = (
+              "                        Slider(\n"
+              "                            value = glassCanvasDraft,\n"
+              "                            onValueChange = { glassCanvasDraft = it },\n"
+              "                            onValueChangeFinished = {\n"
+              "                                repository.updateSettings {\n"
+              "                                    it.copy(glassCanvasAlpha = glassCanvasDraft)\n"
+              "                                }\n"
+              "                            },\n"
+              "                            valueRange = 0.15f..1f,\n"
+              "                            steps = 16\n"
+              "                        )\n"
+              "                    }"
+          )
+          added = tail + "\n\n" + (
+              "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
+              "                    var glassRimDraft by remember(settings.glassRimWidthDp) {\n"
+              "                        mutableFloatStateOf(settings.glassRimWidthDp)\n"
+              "                    }\n"
+              "                    var glassRimStrDraft by remember(settings.glassRimStrength) {\n"
+              "                        mutableFloatStateOf(settings.glassRimStrength.toFloat())\n"
+              "                    }\n"
+              "                    var glassMilkDraft by remember(settings.glassMilk) {\n"
+              "                        mutableFloatStateOf(settings.glassMilk.toFloat())\n"
+              "                    }\n"
+              "                    var glassCornerDraft by remember(settings.glassCornerDp) {\n"
+              "                        mutableFloatStateOf(settings.glassCornerDp.toFloat())\n"
+              "                    }\n"
+              "                    Text(\n"
+              "                        text = tr(\"玻璃光学参数\", \"Glass Optics\", \"玻璃光學參數\"),\n"
+              "                        style = MaterialTheme.typography.titleMedium,\n"
+              "                        fontWeight = FontWeight.Bold\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\n"
+              "                            \"高光线宽 / 高光强度 / 乳白 / 圆角，对应液态玻璃插件的 rim / rim_strength / milk\",\n"
+              "                            \"Rim width / rim strength / milk / corner, ported from the liquid glass plugin\",\n"
+              "                            \"高光線寬 / 高光強度 / 乳白 / 圓角，對應液態玻璃插件的 rim / rim_strength / milk\"\n"
+              "                        ),\n"
+              "                        style = MaterialTheme.typography.bodySmall,\n"
+              "                        color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"高光线宽\", \"Rim Width\", \"高光線寬\") + \" · \" + String.format(java.util.Locale.US, \"%.1f dp\", glassRimDraft),\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassRimDraft,\n"
+              "                        onValueChange = { glassRimDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassRimWidthDp = glassRimDraft) }\n"
+              "                        },\n"
+              "                        valueRange = 0.5f..12f,\n"
+              "                        steps = 22\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"高光强度\", \"Rim Strength\", \"高光強度\") + \" · \" + glassRimStrDraft.roundToInt() + \"%\",\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassRimStrDraft,\n"
+              "                        onValueChange = { glassRimStrDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassRimStrength = glassRimStrDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..100f,\n"
+              "                        steps = 19\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"乳白\", \"Milk\", \"乳白\") + \" · \" + glassMilkDraft.roundToInt() + \"%\",\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassMilkDraft,\n"
+              "                        onValueChange = { glassMilkDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassMilk = glassMilkDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..100f,\n"
+              "                        steps = 19\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"键盘圆角\", \"Corner Radius\", \"鍵盤圓角\") + \" · \" + glassCornerDraft.roundToInt() + \" dp\",\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassCornerDraft,\n"
+              "                        onValueChange = { glassCornerDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassCornerDp = glassCornerDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..48f,\n"
+              "                        steps = 23\n"
+              "                    )"
+          )
+          must(SETTINGS, [(tail, added)])
+          print("[optics] done")
+          PY
+
+      - name: Liquid glass color and line
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[color-line] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[color-line] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[color-line] patched " + path)
+
+          MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
+          if "glassSaturation" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
+              print("[color-line] already patched")
+              raise SystemExit(0)
+
+          must(MODELS, [(
+              "    val glassCornerDp: Int = 22, // 键盘圆角 dp 0..48",
+              "    val glassCornerDp: Int = 22, // 键盘圆角 dp 0..48\n"
+              "    val glassSaturation: Int = 12, // 配色鲜艳度 % -100..200（100=原样）\n"
+              "    val glassLine: Int = 0, // 黑线浓度 % 0..100\n"
+              "    val glassLineWidthDp: Float = 0.8f, // 黑线粗细 dp 0.2..4",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
+              "                glassCornerDp = if (raw.contains(\"\\\"glassCornerDp\\\"\")) {\n"
+              "                    parsed.glassCornerDp.coerceIn(0, 48)\n"
+              "                } else {\n"
+              "                    22\n"
+              "                },",
+              "                glassCornerDp = if (raw.contains(\"\\\"glassCornerDp\\\"\")) {\n"
+              "                    parsed.glassCornerDp.coerceIn(0, 48)\n"
+              "                } else {\n"
+              "                    22\n"
+              "                },\n"
+              "                glassSaturation = if (raw.contains(\"\\\"glassSaturation\\\"\")) {\n"
+              "                    parsed.glassSaturation.coerceIn(-100, 200)\n"
+              "                } else {\n"
+              "                    12\n"
+              "                },\n"
+              "                glassLine = if (raw.contains(\"\\\"glassLine\\\"\")) {\n"
+              "                    parsed.glassLine.coerceIn(0, 100)\n"
+              "                } else {\n"
+              "                    0\n"
+              "                },\n"
+              "                glassLineWidthDp = if (raw.contains(\"\\\"glassLineWidthDp\\\"\")) {\n"
+              "                    parsed.glassLineWidthDp.coerceIn(0.2f, 4.0f)\n"
+              "                } else {\n"
+              "                    0.8f\n"
+              "                },",
+          )])
+
+          THEME = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          must(THEME, [
+              (
+                  "import androidx.compose.ui.graphics.Color\n",
+                  "import androidx.compose.ui.graphics.Color\nimport androidx.compose.ui.graphics.toArgb\n",
+              ),
+              (
+                  "@Composable\n"
+                  "fun resolveDarkTheme(themePreference: ThemePreference): Boolean {",
+                  "private fun saturateColor(color: Color, factor: Float): Color {\n"
+                  "    if (factor == 1f || color.alpha == 0f) return color\n"
+                  "    val hsv = FloatArray(3)\n"
+                  "    android.graphics.Color.colorToHSV(color.toArgb(), hsv)\n"
+                  "    hsv[1] = (hsv[1] * factor).coerceIn(0f, 1f)\n"
+                  "    return Color(android.graphics.Color.HSVToColor(hsv)).copy(alpha = color.alpha)\n"
+                  "}\n"
+                  "\n"
+                  "@Composable\n"
+                  "fun resolveDarkTheme(themePreference: ThemePreference): Boolean {",
+              ),
+              (
+                  "    glassThemeVariant: String = \"mint\",\n"
+                  "    content: @Composable () -> Unit\n",
+                  "    glassThemeVariant: String = \"mint\",\n"
+                  "    glassSaturation: Int = 12,\n"
+                  "    content: @Composable () -> Unit\n",
+              ),
+              (
+                  "    val safeGlassAlpha = glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
+                  "    val kbPalette = if (safeGlassAlpha >= 0.999f) {\n"
+                  "        baseKbPalette\n"
+                  "    } else {\n"
+                  "        baseKbPalette.copy(",
+                  "    val safeSaturation = 1f + glassSaturation.coerceIn(-100, 200) / 100f\n"
+                  "    val satPalette = if (safeSaturation == 1f) {\n"
+                  "        baseKbPalette\n"
+                  "    } else {\n"
+                  "        baseKbPalette.copy(\n"
+                  "            keyboardCanvas = saturateColor(baseKbPalette.keyboardCanvas, safeSaturation),\n"
+                  "            keyCapBg = saturateColor(baseKbPalette.keyCapBg, safeSaturation),\n"
+                  "            keyCapSecondaryBg = saturateColor(baseKbPalette.keyCapSecondaryBg, safeSaturation)\n"
+                  "        )\n"
+                  "    }\n"
+                  "    val safeGlassAlpha = glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
+                  "    val kbPalette = if (safeGlassAlpha >= 0.999f) {\n"
+                  "        satPalette\n"
+                  "    } else {\n"
+                  "        satPalette.copy(",
+              ),
+          ])
+
+          def wire(path):
+              p = pathlib.Path(path)
+              s = p.read_text(encoding="utf-8")
+              if "glassSaturation = settings.glassSaturation" in s:
+                  print("    skip " + path)
+                  return
+              pattern = re.compile(
+                  r"\n(\s+)glassThemeVariant = settings\.glassThemeVariant,\n"
+              )
+              def repl(m):
+                  indent = m.group(1)
+                  return ("\n" + indent + "glassThemeVariant = settings.glassThemeVariant,\n"
+                          + indent + "glassSaturation = settings.glassSaturation,\n")
+              s2, n = pattern.subn(repl, s, count=1)
+              if n != 1:
+                  sys.exit("[color-line] TypeFreeTheme call not found in " + path)
+              p.write_text(s2, encoding="utf-8")
+              print("[color-line] wired " + path)
+
+          wire("app/src/main/java/com/typefree/ime/MainActivity.kt")
+          wire("app/src/main/java/com/typefree/ime/ime/TypeFreeInputMethodService.kt")
+
+          must("app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt", [(
+              "        // Subtle 1.dp top divider (fixed across all height levels)\n"
+              "        Box(\n"
+              "            modifier = Modifier\n"
+              "                .fillMaxWidth()\n"
+              "                .height(metrics.dividerHeight)\n"
+              "                .background(topDividerColor)\n"
+              "        )",
+              "        // 黑线开启时用它替代 1.dp divider（对应插件的 line / line_width）\n"
+              "        Box(\n"
+              "            modifier = Modifier\n"
+              "                .fillMaxWidth()\n"
+              "                .height(\n"
+              "                    if (settings.glassLine > 0) {\n"
+              "                        settings.glassLineWidthDp.coerceIn(0.2f, 4f).dp\n"
+              "                    } else {\n"
+              "                        metrics.dividerHeight\n"
+              "                    }\n"
+              "                )\n"
+              "                .background(\n"
+              "                    if (settings.glassLine > 0) {\n"
+              "                        androidx.compose.ui.graphics.Color.Black.copy(\n"
+              "                            alpha = settings.glassLine.coerceIn(0, 100) / 100f * 0.85f\n"
+              "                        )\n"
+              "                    } else {\n"
+              "                        topDividerColor\n"
+              "                    }\n"
+              "                )\n"
+              "        )",
+          )])
+
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          tail = (
+              "                    Slider(\n"
+              "                        value = glassCornerDraft,\n"
+              "                        onValueChange = { glassCornerDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassCornerDp = glassCornerDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..48f,\n"
+              "                        steps = 23\n"
+              "                    )"
+          )
+          added = tail + "\n\n" + (
+              "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
+              "                    var glassSatDraft by remember(settings.glassSaturation) {\n"
+              "                        mutableFloatStateOf(settings.glassSaturation.toFloat())\n"
+              "                    }\n"
+              "                    var glassLineDraft by remember(settings.glassLine) {\n"
+              "                        mutableFloatStateOf(settings.glassLine.toFloat())\n"
+              "                    }\n"
+              "                    var glassLineWidthDraft by remember(settings.glassLineWidthDp) {\n"
+              "                        mutableFloatStateOf(settings.glassLineWidthDp)\n"
+              "                    }\n"
+              "                    Text(\n"
+              "                        text = tr(\"配色鲜艳度\", \"Color Vibrance\", \"配色鮮豔度\") + \" · \" + glassSatDraft.roundToInt() + \"%\",\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\n"
+              "                            \"100% 为原样，0% 变灰，200% 更艳；只影响键盘配色，不透出背后画面的真实色彩\",\n"
+              "                            \"100% is neutral, 0% greyscale, 200% punchier; tints the keyboard palette only\",\n"
+              "                            \"100% 為原樣，0% 變灰，200% 更豔；只影響鍵盤配色，不透出背後畫面的真實色彩\"\n"
+              "                        ),\n"
+              "                        style = MaterialTheme.typography.bodySmall,\n"
+              "                        color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassSatDraft,\n"
+              "                        onValueChange = { glassSatDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassSaturation = glassSatDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..200f,\n"
+              "                        steps = 39\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"黑线\", \"Black Line\", \"黑線\") + \" · \" + glassLineDraft.roundToInt() + \"%\",\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\n"
+              "                            \"0% 不加；调高后键盘顶边出现一条细黑线，替代原来的分隔线\",\n"
+              "                            \"0% off; raise it to draw a fine black edge line over the top divider\",\n"
+              "                            \"0% 不加；調高後鍵盤頂邊出現一條細黑線，替代原來的分隔線\"\n"
+              "                        ),\n"
+              "                        style = MaterialTheme.typography.bodySmall,\n"
+              "                        color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassLineDraft,\n"
+              "                        onValueChange = { glassLineDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassLine = glassLineDraft.roundToInt()) }\n"
+              "                        },\n"
+              "                        valueRange = 0f..100f,\n"
+              "                        steps = 19\n"
+              "                    )\n"
+              "                    Text(\n"
+              "                        text = tr(\"黑线粗细\", \"Black Line Width\", \"黑線粗細\") + \" · \" + String.format(java.util.Locale.US, \"%.1f dp\", glassLineWidthDraft),\n"
+              "                        style = MaterialTheme.typography.labelLarge,\n"
+              "                        fontWeight = FontWeight.SemiBold\n"
+              "                    )\n"
+              "                    Slider(\n"
+              "                        value = glassLineWidthDraft,\n"
+              "                        onValueChange = { glassLineWidthDraft = it },\n"
+              "                        onValueChangeFinished = {\n"
+              "                            repository.updateSettings { it.copy(glassLineWidthDp = glassLineWidthDraft) }\n"
+              "                        },\n"
+              "                        valueRange = 0.2f..4f,\n"
+              "                        steps = 37\n"
+              "                    )"
+          )
+          must(SETTINGS, [(tail, added)])
+          print("[color-line] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=97/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi15/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=98/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi16/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1222,6 +1667,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi15
+          name: TypeFree-3.9.6-wubi16
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
