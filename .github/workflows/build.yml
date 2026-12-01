@@ -770,6 +770,65 @@ jobs:
           print("[glass-shell] done")
           PY
 
+      - name: Glass window transparency hardening
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          PATH = "app/src/main/java/com/typefree/ime/ime/ComposeInputMethodService.kt"
+          MARK = "TF_TRANSPARENT_WINDOW"
+
+          p = pathlib.Path(PATH)
+          if not p.is_file():
+              sys.exit("[window-clear] missing " + PATH)
+          s = p.read_text(encoding="utf-8")
+          if MARK in s:
+              print("[window-clear] already patched")
+              raise SystemExit(0)
+
+          pairs = [
+              (
+                  "    override fun onCreate() {\n"
+                  "        super.onCreate()\n"
+                  "        savedStateRegistryController.performRestore(null)\n",
+                  "    // " + MARK + "\n"
+                  "    // SoftInputWindow 继承自 Dialog，show() 时会重新套用 theme 的 windowBackground，\n"
+                  "    // 所以每次窗口可见时都要重新清一遍背景，否则圆角外侧会是死色。\n"
+                  "    protected fun applyTransparentWindowBackground() {\n"
+                  "        val w = window?.window ?: return\n"
+                  "        runCatching {\n"
+                  "            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))\n"
+                  "            w.decorView?.setBackgroundColor(Color.TRANSPARENT)\n"
+                  "            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n"
+                  "            w.setDimAmount(0f)\n"
+                  "        }\n"
+                  "    }\n"
+                  "\n"
+                  "    override fun onCreate() {\n"
+                  "        super.onCreate()\n"
+                  "        applyTransparentWindowBackground()\n"
+                  "        savedStateRegistryController.performRestore(null)\n",
+              ),
+              (
+                  "    override fun onWindowShown() {\n"
+                  "        super.onWindowShown()\n"
+                  "        attachViewTreeOwners()\n",
+                  "    override fun onWindowShown() {\n"
+                  "        super.onWindowShown()\n"
+                  "        attachViewTreeOwners()\n"
+                  "        applyTransparentWindowBackground()\n",
+              ),
+          ]
+
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("[window-clear] anchor not found :: " + old.splitlines()[0].strip())
+              s = s.replace(old, new, 1)
+
+          p.write_text(s, encoding="utf-8")
+          print("[window-clear] patched " + PATH)
+          PY
+
       - name: Strip candidate serial numbers and code hints
         run: |
           python3 - <<'PY'
@@ -986,11 +1045,168 @@ jobs:
           print("[sentence] done")
           PY
 
+      - name: Extra glass presets
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          THEME = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          MARK = "TF_GLASS_PRESETS_V2"
+
+          t = pathlib.Path(THEME).read_text(encoding="utf-8")
+          if MARK in t:
+              print("[presets] already patched")
+              raise SystemExit(0)
+
+          def preset(name, canvas, cap, cap2, border, shadow, text, muted, track, selected, card):
+              return (
+                  "private val " + name + " = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0x" + canvas + "),\n"
+                  "    keyCapBg = Color(0x" + cap + "),\n"
+                  "    keyCapSecondaryBg = Color(0x" + cap2 + "),\n"
+                  "    keyBorder = Color(0x" + border + "),\n"
+                  "    keyShadow = Color(0x" + shadow + "),\n"
+                  "    keyTextPrimary = Color(0x" + text + "),\n"
+                  "    keyTextMuted = Color(0x" + muted + "),\n"
+                  "    capsuleTrackBg = Color(0x" + track + "),\n"
+                  "    capsuleSelectedBg = Color(0x" + selected + "),\n"
+                  "    cardElevatedBg = Color(0x" + card + ")\n"
+                  ")\n\n"
+              )
+
+          block = (
+              "// " + MARK + "\n"
+              + preset("SakuraKeyboardPalette", "FFEADCE5", "E8FFFFFF", "FFF6E4EC", "FFFFF5F8",
+                       "FFC9A8B8", "FF3A2230", "FF7A5A68", "FFF2DEE7", "FFFFF5F9", "FFFFF7FA")
+              + preset("MilkKeyboardPalette", "FFE9DFD2", "E8FFFDF8", "FFF4ECE0", "FFFFFBF3",
+                       "FFC3B4A2", "FF3A2E22", "FF7A6A58", "FFE6DACA", "FFF6EFE4", "FFFBF6EE")
+              + preset("LimeKeyboardPalette", "FFDCEFC8", "E8FDFFF4", "FFEBF5D8", "FFF8FFEE",
+                       "FFA8C48A", "FF22300F", "FF5A6B42", "FFD6E8C0", "FFF4FBE8", "FFF7FCEF")
+              + preset("AuroraKeyboardPalette", "FFE6E0F5", "E8FFFFFF", "FFF0EBFA", "FFFBF8FF",
+                       "FFB4A8CC", "FF2A2340", "FF6A6080", "FFDDD5EE", "FFF6F2FF", "FFF8F5FF")
+          )
+
+          anchor = "val LocalTypeFreeKeyboardPalette = staticCompositionLocalOf { LightKeyboardPalette }"
+          if t.count(anchor) != 1:
+              sys.exit("[presets] palette anchor not found")
+          t = t.replace(anchor, block + anchor, 1)
+
+          old_when = (
+              "        when (glassThemeVariant) {\n"
+              "            \"jade\" -> JadeKeyboardPalette\n"
+              "            \"ice\" -> IceKeyboardPalette\n"
+              "            else -> LightKeyboardPalette\n"
+              "        }"
+          )
+          new_when = (
+              "        when (glassThemeVariant) {\n"
+              "            \"jade\" -> JadeKeyboardPalette\n"
+              "            \"ice\" -> IceKeyboardPalette\n"
+              "            \"sakura\" -> SakuraKeyboardPalette\n"
+              "            \"milk\" -> MilkKeyboardPalette\n"
+              "            \"lime\" -> LimeKeyboardPalette\n"
+              "            \"aurora\" -> AuroraKeyboardPalette\n"
+              "            else -> LightKeyboardPalette\n"
+              "        }"
+          )
+          if t.count(old_when) != 1:
+              sys.exit("[presets] when-branch anchor not found")
+          t = t.replace(old_when, new_when, 1)
+          pathlib.Path(THEME).write_text(t, encoding="utf-8")
+          print("[presets] patched " + THEME)
+
+          s = pathlib.Path(SETTINGS).read_text(encoding="utf-8")
+          old_row = (
+              "                        Row(\n"
+              "                            modifier = Modifier.fillMaxWidth(),\n"
+              "                            horizontalArrangement = Arrangement.spacedBy(8.dp)\n"
+              "                        ) {\n"
+              "                            listOf(\n"
+              "                                \"mint\" to tr(\"薄荷\", \"Mint\", \"薄荷\"),\n"
+              "                                \"jade\" to tr(\"翠玉\", \"Jade\", \"翠玉\"),\n"
+              "                                \"ice\" to tr(\"冰蓝\", \"Ice\", \"冰藍\")\n"
+              "                            ).forEach { (id, label) ->\n"
+              "                                val selected = settings.glassThemeVariant == id\n"
+              "                                FilterChip(\n"
+              "                                    selected = selected,\n"
+              "                                    onClick = {\n"
+              "                                        repository.updateSettings { it.copy(glassThemeVariant = id) }\n"
+              "                                    },\n"
+              "                                    label = {\n"
+              "                                        Text(\n"
+              "                                            text = label,\n"
+              "                                            style = MaterialTheme.typography.labelMedium,\n"
+              "                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium\n"
+              "                                        )\n"
+              "                                    },\n"
+              "                                    modifier = Modifier.weight(1f),\n"
+              "                                    colors = FilterChipDefaults.filterChipColors(\n"
+              "                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,\n"
+              "                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer\n"
+              "                                    )\n"
+              "                                )\n"
+              "                            }\n"
+              "                        }"
+          )
+          new_row = (
+              "                        FlowRow(\n"
+              "                            modifier = Modifier.fillMaxWidth(),\n"
+              "                            horizontalArrangement = Arrangement.spacedBy(8.dp),\n"
+              "                            verticalArrangement = Arrangement.spacedBy(6.dp)\n"
+              "                        ) {\n"
+              "                            listOf(\n"
+              "                                \"mint\" to tr(\"薄荷\", \"Mint\", \"薄荷\"),\n"
+              "                                \"jade\" to tr(\"翠玉\", \"Jade\", \"翠玉\"),\n"
+              "                                \"ice\" to tr(\"冰蓝\", \"Ice\", \"冰藍\"),\n"
+              "                                \"sakura\" to tr(\"樱花\", \"Sakura\", \"櫻花\"),\n"
+              "                                \"milk\" to tr(\"奶咖\", \"Milk\", \"奶咖\"),\n"
+              "                                \"lime\" to tr(\"青柠\", \"Lime\", \"青檸\"),\n"
+              "                                \"aurora\" to tr(\"极光\", \"Aurora\", \"極光\")\n"
+              "                            ).forEach { (id, label) ->\n"
+              "                                val selected = settings.glassThemeVariant == id\n"
+              "                                FilterChip(\n"
+              "                                    selected = selected,\n"
+              "                                    onClick = {\n"
+              "                                        repository.updateSettings { it.copy(glassThemeVariant = id) }\n"
+              "                                    },\n"
+              "                                    label = {\n"
+              "                                        Text(\n"
+              "                                            text = label,\n"
+              "                                            style = MaterialTheme.typography.labelMedium,\n"
+              "                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium\n"
+              "                                        )\n"
+              "                                    },\n"
+              "                                    colors = FilterChipDefaults.filterChipColors(\n"
+              "                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,\n"
+              "                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer\n"
+              "                                    )\n"
+              "                                )\n"
+              "                            }\n"
+              "                        }"
+          )
+          if s.count(old_row) != 1:
+              sys.exit("[presets] settings chip-row anchor not found")
+          s = s.replace(old_row, new_row, 1)
+          pathlib.Path(SETTINGS).write_text(s, encoding="utf-8")
+          print("[presets] patched " + SETTINGS)
+
+          REPO = "app/src/main/java/com/typefree/ime/data/AppRepository.kt"
+          r = pathlib.Path(REPO).read_text(encoding="utf-8")
+          old_v = "parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\") } ?: \"mint\""
+          new_v = "parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\", \"sakura\", \"milk\", \"lime\", \"aurora\") } ?: \"mint\""
+          if r.count(old_v) != 1:
+              sys.exit("[presets] repo whitelist anchor not found")
+          pathlib.Path(REPO).write_text(r.replace(old_v, new_v, 1), encoding="utf-8")
+          print("[presets] patched " + REPO)
+          print("[presets] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=96/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi14/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=97/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi15/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1006,6 +1222,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi14
+          name: TypeFree-3.9.6-wubi15
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
