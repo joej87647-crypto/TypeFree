@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -1364,6 +1365,98 @@ private fun KeyboardSchemeAndLayoutPane(
                     checked = settings.qwertyShowNumberRow,
                     onCheckedChange = { enabled ->
                         repository.updateSettings { it.copy(qwertyShowNumberRow = enabled) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                // 9键 / 26键 中英切换键同位对齐
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val isLeftAligned = settings.languageKeyAlignment == com.typefree.ime.ime.LanguageKeyAlignment.LEFT_ALIGNED
+                    Text(
+                        text = tr(
+                            "9键 / 26键「中/英」切换键同位对齐",
+                            "9-Key & 26-Key Language Key Alignment",
+                            "9鍵 / 26鍵「中/英」切換鍵同位對齊"
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = tr(
+                            "统一 9 键拼音与 26 键打字面板的中/英键物理位置，跨键盘切换不再一左一右分裂",
+                            "Keep the Chinese/English toggle key in the exact same bottom-row slot across 9-key and 26-key layouts",
+                            "統一 9 鍵拼音與 26 鍵打字面板的中/英鍵物理位置，跨鍵盤切換不再一左一右分裂"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            com.typefree.ime.ime.LanguageKeyAlignment.LEFT_ALIGNED to tr(
+                                "左二格同位 · 默认（紧邻 123 右侧）",
+                                "Slot 2 Left · Default (Next to 123)",
+                                "左二格同位 · 預設（緊鄰 123 右側）"
+                            ),
+                            com.typefree.ime.ime.LanguageKeyAlignment.RIGHT_ALIGNED to tr(
+                                "右侧同位（紧邻发送键左侧）",
+                                "Right Side (Next to Enter)",
+                                "右側同位（緊鄰傳送鍵左側）"
+                            )
+                        ).forEach { (align, label) ->
+                            val selected = settings.languageKeyAlignment == align
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    repository.updateSettings { it.copy(languageKeyAlignment = align) }
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                )
+                            )
+                        }
+                    }
+                    if (!isLeftAligned && settings.codetableFiveKeyBottomRow) {
+                        Text(
+                            text = tr(
+                                "提示：当前已开启“四码 5 键底排”，26 键中文态隐藏独立中/英键，可通过上滑空格切换",
+                                "Note: 5-Key Bottom Row is active, so standalone language key is hidden on 26-key",
+                                "提示：目前已開啟「四碼 5 鍵底排」，26 鍵中文態隱藏獨立中/英鍵"
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr(
+                        "数字 / 电话 / 金额框自动弹出九宫格数字盘",
+                        "Auto-Open 9-Grid Number Pad on Numeric Fields",
+                        "數字 / 電話 / 金額框自動彈出九宮格數字盤"
+                    ),
+                    subtitle = tr(
+                        "点击手机号、金额或日期框时自动展开大键帽 3×4 九宫格数字盘（密码框自动跳过）；普通文本框点 123 后也可点左二格「九宫」切换并记住偏好",
+                        "Automatically open the large 3×4 number pad for phone, amount, and date inputs (skips password fields); in text fields, tap 123 then Slot 2 '9-Pad' to switch and remember your preference",
+                        "點擊手機號、金額或日期框時自動展開大鍵帽 3×4 九宮格數字盤（密碼框自動跳過）；一般文字框點 123 後也可點左二格「九宮」切換並記住偏好"
+                    ),
+                    checked = settings.autoPopNineGridOnNumericField,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(autoPopNineGridOnNumericField = enabled) }
                     }
                 )
 
@@ -3102,6 +3195,53 @@ private fun KeyboardDictionaryPane(
     var showRimeImportDialog by remember { mutableStateOf(false) }
     var showRestoreConfirmDialog by remember { mutableStateOf(false) }
 
+    val pinyinUserDictPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val fileName = runCatching {
+                        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+                        }
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: "custom_pinyin.dict.yaml"
+
+                    val (stem, deployed) = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            rimeDataManager.importPinyinUserDict(fileName, stream, settings.inputScheme)
+                        } ?: throw IllegalArgumentException(
+                            AppStrings.pick(appLang, "无法读取所选词库文件", "Cannot read selected file", "無法讀取所選詞庫檔案")
+                        )
+                    }
+                    val count = (deployed as? RimeDeploymentState.Ready)?.wordCount ?: 0
+                    Toast.makeText(
+                        context,
+                        AppStrings.pick(
+                            appLang,
+                            "✓ 已挂载自定义拼音词库「$stem」（全拼/双拼/九键通用，共 $count 词条）",
+                            "✓ Mounted custom Pinyin dict \"$stem\" ($count total entries)",
+                            "✓ 已掛載自訂拼音詞庫「$stem」（全拼/雙拼/九鍵通用，共 $count 詞條）"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        AppStrings.pick(
+                            appLang,
+                            "导入拼音词库失败: ${e.message ?: "格式错误"}",
+                            "Failed to import Pinyin dict: ${e.message ?: "Invalid format"}",
+                            "匯入拼音詞庫失敗: ${e.message ?: "格式錯誤"}"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
     val rimeZipPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -3204,6 +3344,53 @@ private fun KeyboardDictionaryPane(
                         value = SetupStatsHelper.formatCharCount(allSnapshot.snippetSavedChars, appLang),
                         unit = tr("字", "chars", "字"),
                         modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // AI 词库格式转换 GitHub Skill 快捷入口卡（支持 .scel / Excel / TXT / 桌面 Rime 自动转换）
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = ContinuousRoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = TypeFreeEmerald.copy(alpha = 0.08f)),
+            border = BorderStroke(1.dp, TypeFreeEmerald.copy(alpha = 0.42f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = tr("✨ 有搜狗 .scel、专业术语表或自整理词表？", "✨ Have a .scel, CSV, or Custom Word List?", "✨ 有搜狗 .scel、專業術語表或自整理詞表？"),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = tr(
+                        "一键复制官方 GitHub Skill 指令发给 Claude / Cursor / 豆包 / DeepSeek，自动把任意格式词表转成 TypeFree 标准拼音词库、形码扩展词库或 AI 语音热词。",
+                        "Copy the GitHub Skill prompt into Claude, Cursor, ChatGPT or DeepSeek to convert any word list into a verified TypeFree Pinyin dict, codetable sub-dict, or AI voice hotwords.",
+                        "一鍵複製官方 GitHub Skill 指令發給 Claude / Cursor / 豆包 / DeepSeek，自動把任意格式詞表轉成 TypeFree 標準拼音詞庫、形碼擴充詞庫或 AI 語音熱詞。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+                Button(
+                    onClick = {
+                        com.typefree.ime.theme.ThemeAiSkillPromptBuilder.copyDictPromptToClipboard(context, appLang)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = TypeFreeEmerald, contentColor = Color(0xFF042F2E)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(
+                        text = tr("📋 一键复制 AI 词库转换指令 (GitHub Skill)", "📋 Copy AI Dict Converter Prompt (GitHub Skill)", "📋 一鍵複製 AI 詞庫轉換指令 (GitHub Skill)"),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
                     )
                 }
             }
@@ -3548,6 +3735,27 @@ private fun KeyboardDictionaryPane(
                             },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            pinyinUserDictPickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = !isDeployingRime,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = tr(
+                                "📥 导入自定义拼音词库 (.dict.yaml / .tsv / .txt · 全拼/双拼/九键通用)",
+                                "📥 Import Custom Pinyin Dict (.dict.yaml / .tsv / .txt)",
+                                "📥 匯入自訂拼音詞庫 (.dict.yaml / .tsv / .txt · 全拼/雙拼/九鍵通用)"
+                            ),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
