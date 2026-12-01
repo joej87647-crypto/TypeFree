@@ -616,11 +616,165 @@ jobs:
           print("[glass-ui] done")
           PY
 
+      - name: Glass floating keyboard shell
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[glass-shell] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[glass-shell] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[glass-shell] patched " + path)
+
+          MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
+          if "glassCanvasAlpha" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
+              print("[glass-shell] already patched")
+              raise SystemExit(0)
+
+          must(MODELS, [(
+              "    val glassThemeVariant: String = \"mint\", // mint / jade / ice",
+              "    val glassThemeVariant: String = \"mint\", // mint / jade / ice\n"
+              "    val glassCanvasAlpha: Float = 1.0f, // 整块键盘背景不透明度 0.15..1.0",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
+              "                glassThemeVariant = if (raw.contains(\"\\\"glassThemeVariant\\\"\")) {\n"
+              "                    parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\") } ?: \"mint\"\n"
+              "                } else {\n"
+              "                    \"mint\"\n"
+              "                },",
+              "                glassThemeVariant = if (raw.contains(\"\\\"glassThemeVariant\\\"\")) {\n"
+              "                    parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\") } ?: \"mint\"\n"
+              "                } else {\n"
+              "                    \"mint\"\n"
+              "                },\n"
+              "                glassCanvasAlpha = if (raw.contains(\"\\\"glassCanvasAlpha\\\"\")) {\n"
+              "                    parsed.glassCanvasAlpha.coerceIn(0.15f, 1.0f)\n"
+              "                } else {\n"
+              "                    1.0f\n"
+              "                },",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/ime/ComposeInputMethodService.kt", [
+              (
+                  "import android.graphics.Color\n",
+                  "import android.graphics.Color\nimport android.graphics.drawable.ColorDrawable\n",
+              ),
+              (
+                  "    override fun onCreateInputView(): View {\n"
+                  "        attachViewTreeOwners()\n",
+                  "    override fun onCreateInputView(): View {\n"
+                  "        attachViewTreeOwners()\n"
+                  "        // 整块键盘圆角悬浮：窗口本身必须透明，否则圆角外会露出一块死色\n"
+                  "        window?.window?.let { w ->\n"
+                  "            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))\n"
+                  "            w.setDimAmount(0f)\n"
+                  "        }\n",
+              ),
+          ])
+
+          must("app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt", [
+              (
+                  "    Column(\n"
+                  "        modifier = Modifier.fillMaxWidth()\n"
+                  "    ) {",
+                  "    Column(\n"
+                  "        modifier = Modifier\n"
+                  "            .fillMaxWidth()\n"
+                  "            .padding(horizontal = 6.dp)\n"
+                  "            .clip(RoundedCornerShape(22.dp))\n"
+                  "    ) {",
+              ),
+              (
+                  "                .background(palette.keyboardCanvas)\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+                  "                .background(palette.keyboardCanvas.copy(alpha = settings.glassCanvasAlpha.coerceIn(0.15f, 1f)))\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+              ),
+              (
+                  "                    .height(metrics.liftHeight)\n"
+                  "                    .background(palette.keyboardCanvas)\n"
+                  "                    .pointerInput(Unit) {",
+                  "                    .height(metrics.liftHeight)\n"
+                  "                    .pointerInput(Unit) {",
+              ),
+          ])
+
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          tail = (
+              "                        Slider(\n"
+              "                            value = glassAlphaDraft,\n"
+              "                            onValueChange = { glassAlphaDraft = it },\n"
+              "                            onValueChangeFinished = {\n"
+              "                                repository.updateSettings {\n"
+              "                                    it.copy(glassKeyCapAlpha = glassAlphaDraft)\n"
+              "                                }\n"
+              "                            },\n"
+              "                            valueRange = 0.35f..1f,\n"
+              "                            steps = 12\n"
+              "                        )\n"
+              "                    }"
+          )
+          added = tail + "\n\n" + (
+              "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
+              "                    var glassCanvasDraft by remember(settings.glassCanvasAlpha) {\n"
+              "                        mutableFloatStateOf(settings.glassCanvasAlpha)\n"
+              "                    }\n"
+              "                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {\n"
+              "                        Row(\n"
+              "                            modifier = Modifier.fillMaxWidth(),\n"
+              "                            horizontalArrangement = Arrangement.SpaceBetween,\n"
+              "                            verticalAlignment = Alignment.CenterVertically\n"
+              "                        ) {\n"
+              "                            Text(\n"
+              "                                text = tr(\"键盘背景不透明度\", \"Keyboard Backdrop Opacity\", \"鍵盤背景不透明度\"),\n"
+              "                                style = MaterialTheme.typography.titleMedium,\n"
+              "                                fontWeight = FontWeight.Bold\n"
+              "                            )\n"
+              "                            Text(\n"
+              "                                text = \"${(glassCanvasDraft * 100).roundToInt()}%\",\n"
+              "                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),\n"
+              "                                color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                            )\n"
+              "                        }\n"
+              "                        Text(\n"
+              "                            text = tr(\n"
+              "                                \"压低后整块键盘变成悬浮圆角玻璃，透出后面的应用画面；100% 为实色\",\n"
+              "                                \"Lower it to turn the whole keyboard into a floating rounded glass slab over the app behind\",\n"
+              "                                \"壓低後整塊鍵盤變成懸浮圓角玻璃，透出後面的應用畫面；100% 為實色\"\n"
+              "                            ),\n"
+              "                            style = MaterialTheme.typography.bodySmall,\n"
+              "                            color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                        )\n"
+              "                        Slider(\n"
+              "                            value = glassCanvasDraft,\n"
+              "                            onValueChange = { glassCanvasDraft = it },\n"
+              "                            onValueChangeFinished = {\n"
+              "                                repository.updateSettings {\n"
+              "                                    it.copy(glassCanvasAlpha = glassCanvasDraft)\n"
+              "                                }\n"
+              "                            },\n"
+              "                            valueRange = 0.15f..1f,\n"
+              "                            steps = 16\n"
+              "                        )\n"
+              "                    }"
+          )
+          must(SETTINGS, [(tail, added)])
+          print("[glass-shell] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=93/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi11/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=94/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi12/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -636,6 +790,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi11
+          name: TypeFree-3.9.6-wubi12
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
