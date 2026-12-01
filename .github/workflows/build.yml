@@ -250,6 +250,124 @@ jobs:
           PY
 
       - name: Disable update check and set version
+            - name: Glass keyboard palette
+        env:
+          TF_GLASS_VARIANT: mint
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          PATH = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          MARK = "TF_GLASS_PATCH"
+          variant = os.environ.get("TF_GLASS_VARIANT", "mint").strip().lower()
+
+          LIGHT = {
+              "mint": {
+                  "keyboardCanvas": "FFDFEDE3",
+                  "keyCapBg": "E8FFFFFF",
+                  "keyCapSecondaryBg": "FFDCEAE1",
+                  "keyBorder": "FFF7FCF9",
+                  "keyShadow": "FF9DB4A6",
+                  "keyPopupBg": "FFF7FBF8",
+                  "keyTextPrimary": "FF1C2B22",
+                  "keyTextMuted": "FF5A6B60",
+                  "capsuleTrackBg": "FFD5E5DA",
+                  "capsuleSelectedBg": "FFF2F9F4",
+                  "pulseHaloColor": "FFB9D8C6",
+                  "cardElevatedBg": "FFF4FAF6",
+                  "primaryMicSolid": "FF1C2B22",
+                  "onPrimaryMic": "FFFFFFFF",
+              },
+              "jade": {
+                  "keyboardCanvas": "FFAFD2BC",
+                  "keyCapBg": "E8F4FCF7",
+                  "keyCapSecondaryBg": "FFD9ECE0",
+                  "keyBorder": "FFFFFFFF",
+                  "keyShadow": "FF7FA890",
+                  "keyPopupBg": "FFF3FBF6",
+                  "keyTextPrimary": "FF14301D",
+                  "keyTextMuted": "FF4E6B57",
+                  "capsuleTrackBg": "FFA8CBB5",
+                  "capsuleSelectedBg": "FFEFF9F2",
+                  "pulseHaloColor": "FF8FC3E8",
+                  "cardElevatedBg": "FFEFF9F2",
+                  "primaryMicSolid": "FF14301D",
+                  "onPrimaryMic": "FFFFFFFF",
+              },
+              "ice": {
+                  "keyboardCanvas": "FFD8E4EE",
+                  "keyCapBg": "E8FFFFFF",
+                  "keyCapSecondaryBg": "FFDCE8F2",
+                  "keyBorder": "FFFFFFFF",
+                  "keyShadow": "FF93AEC4",
+                  "keyPopupBg": "FFF4FAFF",
+                  "keyTextPrimary": "FF1B2A38",
+                  "keyTextMuted": "FF566878",
+                  "capsuleTrackBg": "FFCBDCEA",
+                  "capsuleSelectedBg": "FFEFF7FD",
+                  "pulseHaloColor": "FF9CC9E8",
+                  "cardElevatedBg": "FFF1F8FE",
+                  "primaryMicSolid": "FF1B2A38",
+                  "onPrimaryMic": "FFFFFFFF",
+              },
+          }
+
+          DARK = {
+              "keyboardCanvas": "FF141A22",
+              "keyCapBg": "E62A3441",
+              "keyCapSecondaryBg": "FF232C38",
+              "keyBorder": "FF4E5F72",
+              "keyShadow": "FF05080B",
+              "keyPopupBg": "FF2E3947",
+              "keyTextPrimary": "FFF2F7FB",
+              "keyTextMuted": "FFA8B8C9",
+              "capsuleTrackBg": "FF1C242E",
+              "capsuleSelectedBg": "FF33404F",
+              "pulseHaloColor": "FF3A4C60",
+              "cardElevatedBg": "FF1F272F",
+              "primaryMicSolid": "FFF2F7FB",
+              "onPrimaryMic": "FF141A22",
+          }
+
+          if variant not in LIGHT:
+              sys.exit("[glass] unknown TF_GLASS_VARIANT: " + variant)
+
+          s = open(PATH, encoding="utf-8").read()
+          if MARK in s:
+              print("[glass] already patched")
+              raise SystemExit(0)
+
+          def patch_block(src, marker, colors):
+              try:
+                  i = src.index(marker)
+              except ValueError:
+                  sys.exit("[glass] anchor not found: " + marker)
+              j = src.index("\n)", i) + 2
+              seg = src[i:j]
+
+              def repl(m):
+                  field = m.group(1)
+                  if field in colors:
+                      return field + " = Color(0x" + colors[field] + ")"
+                  return m.group(0)
+
+              seg = re.sub(r"([A-Za-z_][A-Za-z0-9_]*) = Color\(0x[0-9A-Fa-f]+\)", repl, seg)
+              return src[:i] + seg + src[j:]
+
+          s = patch_block(s, "private val LightKeyboardPalette = TypeFreeKeyboardPalette(", LIGHT[variant])
+          s = patch_block(s, "private val DarkKeyboardPalette = TypeFreeKeyboardPalette(", DARK)
+          s = s.replace(
+              "package com.typefree.ime.ui.theme",
+              "package com.typefree.ime.ui.theme\n\n// " + MARK + " variant=" + variant,
+              1,
+          )
+          open(PATH, "w", encoding="utf-8").write(s)
+
+          print("[glass] palette applied: " + variant)
+          for line in s.splitlines():
+              if "keyCapBg =" in line or "keyboardCanvas =" in line:
+                  print("    " + line.strip())
+          PY
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
           sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=92/' gradle.properties
