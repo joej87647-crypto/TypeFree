@@ -368,7 +368,7 @@ jobs:
                   print("    " + line.strip())
           PY
 
-      - name: Glass keycap opacity control
+      - name: Glass theme variant and opacity
         run: |
           python3 - <<'PY'
           import pathlib, re, sys
@@ -376,27 +376,25 @@ jobs:
           def must(path, pairs):
               p = pathlib.Path(path)
               if not p.is_file():
-                  sys.exit("[glass-alpha] missing " + path)
+                  sys.exit("[glass-ui] missing " + path)
               s = p.read_text(encoding="utf-8")
-              changed = False
               for old, new in pairs:
                   if s.count(old) != 1:
-                      sys.exit("[glass-alpha] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                      sys.exit("[glass-ui] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
                   s = s.replace(old, new, 1)
-                  changed = True
-              if changed:
-                  p.write_text(s, encoding="utf-8")
-              print("[glass-alpha] patched " + path)
+              p.write_text(s, encoding="utf-8")
+              print("[glass-ui] patched " + path)
 
           MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
-          if "glassKeyCapAlpha" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
-              print("[glass-alpha] already patched")
+          if "glassThemeVariant" in pathlib.Path(MODELS).read_text(encoding="utf-8"):
+              print("[glass-ui] already patched")
               raise SystemExit(0)
 
           must(MODELS, [(
               "    val themePreference: ThemePreference = ThemePreference.SYSTEM,",
               "    val themePreference: ThemePreference = ThemePreference.SYSTEM,\n"
-              "    val glassKeyCapAlpha: Float = 0.91f, // 键盘键帽透明度 0.35..1.0",
+              "    val glassKeyCapAlpha: Float = 0.91f, // 键盘键帽透明度 0.35..1.0\n"
+              "    val glassThemeVariant: String = \"mint\", // mint / jade / ice",
           )])
 
           must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
@@ -406,10 +404,44 @@ jobs:
               "                    parsed.glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
               "                } else {\n"
               "                    0.91f\n"
+              "                },\n"
+              "                glassThemeVariant = if (raw.contains(\"\\\"glassThemeVariant\\\"\")) {\n"
+              "                    parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\") } ?: \"mint\"\n"
+              "                } else {\n"
+              "                    \"mint\"\n"
               "                },",
           )])
 
-          must("app/src/main/java/com/typefree/ime/ui/theme/Theme.kt", [
+          THEME = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          must(THEME, [
+              (
+                  "val LocalTypeFreeKeyboardPalette = staticCompositionLocalOf { LightKeyboardPalette }",
+                  "private val JadeKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFAFD2BC),\n"
+                  "    keyCapBg = Color(0xE8F4FCF7),\n"
+                  "    keyCapSecondaryBg = Color(0xFFD9ECE0),\n"
+                  "    keyBorder = Color(0xFFFFFFFF),\n"
+                  "    keyShadow = Color(0xFF7FA890),\n"
+                  "    keyTextPrimary = Color(0xFF14301D),\n"
+                  "    keyTextMuted = Color(0xFF4E6B57),\n"
+                  "    capsuleTrackBg = Color(0xFFA8CBB5),\n"
+                  "    capsuleSelectedBg = Color(0xFFEFF9F2),\n"
+                  "    cardElevatedBg = Color(0xFFEFF9F2)\n"
+                  ")\n\n"
+                  "private val IceKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFD8E4EE),\n"
+                  "    keyCapBg = Color(0xE8FFFFFF),\n"
+                  "    keyCapSecondaryBg = Color(0xFFDCE8F2),\n"
+                  "    keyBorder = Color(0xFFFFFFFF),\n"
+                  "    keyShadow = Color(0xFF93AEC4),\n"
+                  "    keyTextPrimary = Color(0xFF1B2A38),\n"
+                  "    keyTextMuted = Color(0xFF566878),\n"
+                  "    capsuleTrackBg = Color(0xFFCBDCEA),\n"
+                  "    capsuleSelectedBg = Color(0xFFEFF7FD),\n"
+                  "    cardElevatedBg = Color(0xFFF1F8FE)\n"
+                  ")\n\n"
+                  "val LocalTypeFreeKeyboardPalette = staticCompositionLocalOf { LightKeyboardPalette }",
+              ),
               (
                   "fun TypeFreeTheme(\n"
                   "    themePreference: ThemePreference? = null,\n"
@@ -422,6 +454,7 @@ jobs:
                   "    appLanguage: String = AppStrings.LANG_SYSTEM,\n"
                   "    darkTheme: Boolean = isSystemInDarkTheme(),\n"
                   "    glassKeyCapAlpha: Float = 0.91f,\n"
+                  "    glassThemeVariant: String = \"mint\",\n"
                   "    content: @Composable () -> Unit\n"
                   ") {",
               ),
@@ -429,7 +462,15 @@ jobs:
                   "    val colors = if (useDark) DarkColorPalette else LightColorPalette\n"
                   "    val kbPalette = if (useDark) DarkKeyboardPalette else LightKeyboardPalette",
                   "    val colors = if (useDark) DarkColorPalette else LightColorPalette\n"
-                  "    val baseKbPalette = if (useDark) DarkKeyboardPalette else LightKeyboardPalette\n"
+                  "    val baseKbPalette = if (useDark) {\n"
+                  "        DarkKeyboardPalette\n"
+                  "    } else {\n"
+                  "        when (glassThemeVariant) {\n"
+                  "            \"jade\" -> JadeKeyboardPalette\n"
+                  "            \"ice\" -> IceKeyboardPalette\n"
+                  "            else -> LightKeyboardPalette\n"
+                  "        }\n"
+                  "    }\n"
                   "    val safeGlassAlpha = glassKeyCapAlpha.coerceIn(0.35f, 1.0f)\n"
                   "    val kbPalette = if (safeGlassAlpha >= 0.999f) {\n"
                   "        baseKbPalette\n"
@@ -445,7 +486,7 @@ jobs:
           def wire(path):
               p = pathlib.Path(path)
               s = p.read_text(encoding="utf-8")
-              if "glassKeyCapAlpha = settings.glassKeyCapAlpha" in s:
+              if "glassThemeVariant = settings.glassThemeVariant" in s:
                   print("    skip " + path)
                   return
               pattern = re.compile(
@@ -455,12 +496,13 @@ jobs:
               def repl(m):
                   return (m.group(1) + m.group(2) + m.group(3)
                           + m.group(2) + "glassKeyCapAlpha = settings.glassKeyCapAlpha,\n"
+                          + m.group(2) + "glassThemeVariant = settings.glassThemeVariant,\n"
                           + m.group(4) + m.group(5))
               s2, n = pattern.subn(repl, s, count=1)
               if n != 1:
-                  sys.exit("[glass-alpha] TypeFreeTheme call not found in " + path)
+                  sys.exit("[glass-ui] TypeFreeTheme call not found in " + path)
               p.write_text(s2, encoding="utf-8")
-              print("[glass-alpha] wired " + path)
+              print("[glass-ui] wired " + path)
 
           wire("app/src/main/java/com/typefree/ime/MainActivity.kt")
           wire("app/src/main/java/com/typefree/ime/ime/TypeFreeInputMethodService.kt")
@@ -479,7 +521,54 @@ jobs:
               "                        )\n"
               "                    }"
           )
-          slider = anchor + "\n\n" + (
+          block = anchor + "\n\n" + (
+              "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
+              "                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {\n"
+              "                        Text(\n"
+              "                            text = tr(\"键盘玻璃配色\", \"Keyboard Glass Tint\", \"鍵盤玻璃配色\"),\n"
+              "                            style = MaterialTheme.typography.titleMedium,\n"
+              "                            fontWeight = FontWeight.Bold\n"
+              "                        )\n"
+              "                        Row(\n"
+              "                            modifier = Modifier.fillMaxWidth(),\n"
+              "                            horizontalArrangement = Arrangement.spacedBy(8.dp)\n"
+              "                        ) {\n"
+              "                            listOf(\n"
+              "                                \"mint\" to tr(\"薄荷\", \"Mint\", \"薄荷\"),\n"
+              "                                \"jade\" to tr(\"翠玉\", \"Jade\", \"翠玉\"),\n"
+              "                                \"ice\" to tr(\"冰蓝\", \"Ice\", \"冰藍\")\n"
+              "                            ).forEach { (id, label) ->\n"
+              "                                val selected = settings.glassThemeVariant == id\n"
+              "                                FilterChip(\n"
+              "                                    selected = selected,\n"
+              "                                    onClick = {\n"
+              "                                        repository.updateSettings { it.copy(glassThemeVariant = id) }\n"
+              "                                    },\n"
+              "                                    label = {\n"
+              "                                        Text(\n"
+              "                                            text = label,\n"
+              "                                            style = MaterialTheme.typography.labelMedium,\n"
+              "                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium\n"
+              "                                        )\n"
+              "                                    },\n"
+              "                                    modifier = Modifier.weight(1f),\n"
+              "                                    colors = FilterChipDefaults.filterChipColors(\n"
+              "                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,\n"
+              "                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer\n"
+              "                                    )\n"
+              "                                )\n"
+              "                            }\n"
+              "                        }\n"
+              "                        Text(\n"
+              "                            text = tr(\n"
+              "                                \"仅浅色模式生效，深色模式固定使用夜玻璃\",\n"
+              "                                \"Applies to light mode only; dark mode always uses Midnight Glass\",\n"
+              "                                \"僅淺色模式生效，深色模式固定使用夜玻璃\"\n"
+              "                            ),\n"
+              "                            style = MaterialTheme.typography.bodySmall,\n"
+              "                            color = MaterialTheme.colorScheme.onSurfaceVariant\n"
+              "                        )\n"
+              "                    }\n\n"
               "                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))\n\n"
               "                    var glassAlphaDraft by remember(settings.glassKeyCapAlpha) {\n"
               "                        mutableFloatStateOf(settings.glassKeyCapAlpha)\n"
@@ -523,15 +612,15 @@ jobs:
               "                        )\n"
               "                    }"
           )
-          must(SETTINGS, [(anchor, slider)])
-          print("[glass-alpha] done")
+          must(SETTINGS, [(anchor, block)])
+          print("[glass-ui] done")
           PY
 
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=92/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi10/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=93/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi11/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -547,6 +636,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi10
+          name: TypeFree-3.9.6-wubi11
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
