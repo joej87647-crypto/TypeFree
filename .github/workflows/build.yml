@@ -835,11 +835,162 @@ jobs:
           print("[bare-chip] patched " + PATH)
           PY
 
+      - name: Sentence continuation memory
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[sentence] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[sentence] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[sentence] patched " + path)
+
+          MEM = "app/src/main/java/com/typefree/ime/ime/predict/SentenceMemory.kt"
+          if "class SentenceMemory" in pathlib.Path(MEM).read_text(encoding="utf-8") if pathlib.Path(MEM).is_file() else False:
+              print("[sentence] already patched")
+              raise SystemExit(0)
+
+          pathlib.Path(MEM).write_text(
+              "package com.typefree.ime.ime.predict\n"
+              "\n"
+              "/**\n"
+              " * 记录输入框里的\"当前句\"，上屏后把整句剩余部分作为联想候选。\n"
+              " * 例：曾输入「桃花水母天窗有多深」，上屏「桃」后联想出「花水母天窗有多深」。\n"
+              " */\n"
+              "class SentenceMemory(\n"
+              "    private val maxSentences: Int = 64,\n"
+              "    private val maxSentenceChars: Int = 48,\n"
+              "    private val maxSuffixChars: Int = 32\n"
+              ") {\n"
+              "    private val store = LinkedHashMap<String, Long>()\n"
+              "\n"
+              "    @Synchronized\n"
+              "    fun recordFromContext(beforeCursor: String, nowMs: Long = System.currentTimeMillis()) {\n"
+              "        val sentence = tailSentence(beforeCursor)\n"
+              "        if (sentence.length !in 2..maxSentenceChars) return\n"
+              "        store.remove(sentence)\n"
+              "        store[sentence] = nowMs\n"
+              "        while (store.size > maxSentences) {\n"
+              "            val oldest = store.entries.minByOrNull { it.value }?.key ?: break\n"
+              "            store.remove(oldest)\n"
+              "        }\n"
+              "    }\n"
+              "\n"
+              "    @Synchronized\n"
+              "    fun suffixesFor(prevWord: String, limit: Int = 2): List<String> {\n"
+              "        val head = prevWord.trim()\n"
+              "        if (head.isEmpty() || limit <= 0) return emptyList()\n"
+              "        val out = LinkedHashSet<String>()\n"
+              "        for (entry in store.entries.sortedByDescending { it.value }) {\n"
+              "            val idx = entry.key.indexOf(head)\n"
+              "            if (idx < 0) continue\n"
+              "            val suffix = entry.key.substring(idx + head.length).trim()\n"
+              "            if (suffix.isEmpty()) continue\n"
+              "            out.add(if (suffix.length > maxSuffixChars) suffix.take(maxSuffixChars) else suffix)\n"
+              "            if (out.size >= limit) break\n"
+              "        }\n"
+              "        return out.toList()\n"
+              "    }\n"
+              "\n"
+              "    private fun tailSentence(text: String): String {\n"
+              "        val clean = text.trim()\n"
+              "        if (clean.isEmpty()) return \"\"\n"
+              "        var cut = -1\n"
+              "        for (i in clean.indices) {\n"
+              "            if (clean[i] in SENTENCE_BREAKS) cut = i\n"
+              "        }\n"
+              "        return if (cut >= 0) clean.substring(cut + 1).trim() else clean\n"
+              "    }\n"
+              "\n"
+              "    private companion object {\n"
+              "        const val SENTENCE_BREAKS = \"\\u3002\\uFF01\\uFF1F!?\\uFF1B;\\n\\r\"\n"
+              "    }\n"
+              "}\n",
+              encoding="utf-8",
+          )
+          print("[sentence] written " + MEM)
+
+          PRED = "app/src/main/java/com/typefree/ime/ime/predict/PredictionCoordinator.kt"
+          must(PRED, [
+              (
+                  "    private val maxCandidates: Int = DEFAULT_MAX_CANDIDATES\n"
+                  ") {",
+                  "    private val maxCandidates: Int = DEFAULT_MAX_CANDIDATES,\n"
+                  "    private val sentenceMemory: SentenceMemory = SentenceMemory()\n"
+                  ") {",
+              ),
+              (
+                  "        val merged = ArrayList<FlypyCandidate>(limit)\n"
+                  "        val seen = HashSet<String>(limit * 2)\n"
+                  "        seen.add(cleanPrev) // Exclude self-repetition\n",
+                  "        val merged = ArrayList<FlypyCandidate>(limit)\n"
+                  "        val seen = HashSet<String>(limit * 2)\n"
+                  "        seen.add(cleanPrev) // Exclude self-repetition\n"
+                  "\n"
+                  "        // 历史整句续写优先：上屏「桃」后直接给出「花水母天窗有多深」\n"
+                  "        for (suffix in sentenceMemory.suffixesFor(cleanPrev, limit = 2)) {\n"
+                  "            if (seen.add(suffix)) {\n"
+                  "                merged.add(FlypyCandidate(text = suffix))\n"
+                  "                if (merged.size >= limit) return merged\n"
+                  "            }\n"
+                  "        }\n",
+              ),
+          ])
+
+          CTRL = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
+          must(CTRL, [
+              (
+                  "import com.typefree.ime.ime.predict.PredictionCoordinator\n",
+                  "import com.typefree.ime.ime.predict.PredictionCoordinator\n"
+                  "import com.typefree.ime.ime.predict.SentenceMemory\n",
+              ),
+              (
+                  "    val predictionCoordinator: PredictionCoordinator = PredictionCoordinator(",
+                  "    private val sentenceMemory: SentenceMemory = SentenceMemory()\n"
+                  "\n"
+                  "    val predictionCoordinator: PredictionCoordinator = PredictionCoordinator(",
+              ),
+              (
+                  "        idleDismissMs = predictionIdleDismissMs\n"
+                  "    )",
+                  "        idleDismissMs = predictionIdleDismissMs,\n"
+                  "        sentenceMemory = sentenceMemory\n"
+                  "    )",
+              ),
+              (
+                  "                    predictionCoordinator.onWordCommitted(\n"
+                  "                        committedText = result.text,\n"
+                  "                        isComposing = stillComposing\n"
+                  "                    )\n",
+                  "                    predictionCoordinator.onWordCommitted(\n"
+                  "                        committedText = result.text,\n"
+                  "                        isComposing = stillComposing\n"
+                  "                    )\n"
+                  "                    sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))\n",
+              ),
+              (
+                  "        lastReportedCodetableCommit = text\n"
+                  "        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)\n",
+                  "        lastReportedCodetableCommit = text\n"
+                  "        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)\n"
+                  "        sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))\n",
+              ),
+          ])
+          print("[sentence] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=95/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi13/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=96/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi14/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -855,6 +1006,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi13
+          name: TypeFree-3.9.6-wubi14
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
