@@ -80,6 +80,67 @@ jobs:
           print("wubi preset split + completion enabled")
           PY
 
+      - name: Keep wubi half-code completion candidates
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          PATH = "core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt"
+          MARK = "isFixedShapeHalfCode"
+
+          p = pathlib.Path(PATH)
+          if not p.is_file():
+              sys.exit("[wubi-halfcode] target not found: " + PATH)
+
+          raw = p.read_bytes().decode("utf-8")
+          crlf = "\r\n" in raw
+          src = raw.replace("\r\n", "\n")
+
+          if MARK in src:
+              print("already patched")
+              raise SystemExit(0)
+
+          anchor = "val suppressFixedShapeCompletions ="
+          m = re.search(r"([ \t]*)" + re.escape(anchor), src)
+          if not m:
+              sys.exit("[wubi-halfcode] anchor not found, fork diverged?")
+
+          indent = m.group(1)
+          decl = "\n".join([
+              indent + "val codeTableLength = if (profile.maxCodeLength in 1..6) profile.maxCodeLength else 4",
+              indent + "val " + MARK + " = profile.archetype == SchemaArchetype.FIXED_SHAPECODE &&",
+              indent + "    codeTableLength > 0 && rawBuffer.length < codeTableLength",
+              indent + "// Half-code keeps the whole enable_completion list; full code keeps the old filter.",
+          ]) + "\n"
+          src = src[:m.start()] + decl + src[m.start():]
+
+          src, n1 = re.subn(
+              r"val suppressFixedShapeCompletions = (?!.*!" + MARK + r")",
+              "val suppressFixedShapeCompletions = !" + MARK + " && ",
+              src, count=1)
+          if n1 != 1:
+              sys.exit("[wubi-halfcode] suppressFixedShapeCompletions not found")
+
+          def cap_repl(mo):
+              expr = mo.group(1).rstrip()
+              if MARK in expr:
+                  return mo.group(0)
+              return "val capRimeCompletions = " + expr + " && !" + MARK
+
+          src, n2 = re.subn(r"val capRimeCompletions = ([^\n]+)", cap_repl, src, count=1)
+          if n2 != 1:
+              sys.exit("[wubi-halfcode] capRimeCompletions not found")
+
+          if crlf:
+              src = src.replace("\n", "\r\n")
+          p.write_bytes(src.encode("utf-8"))
+
+          print("[wubi-halfcode] patched " + PATH)
+          for ln in src.splitlines():
+              if MARK in ln or "codeTableLength" in ln or "capRimeCompletions =" in ln or "suppressFixedShapeCompletions =" in ln:
+                  print("    " + ln.strip())
+          PY
+
       - name: Keep predictions after codetable commit
         run: |
           python3 - <<'PY'
