@@ -249,8 +249,7 @@ jobs:
           print("VoiceController patched")
           PY
 
-      - name: Disable update check and set version
-            - name: Glass keyboard palette
+      - name: Glass keyboard palette
         env:
           TF_GLASS_VARIANT: mint
         run: |
@@ -368,6 +367,8 @@ jobs:
               if "keyCapBg =" in line or "keyboardCanvas =" in line:
                   print("    " + line.strip())
           PY
+
+      - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
           sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=92/' gradle.properties
@@ -387,6 +388,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.3-wubi9
+          name: TypeFree-3.9.6-wubi10
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
