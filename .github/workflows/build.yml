@@ -770,11 +770,76 @@ jobs:
           print("[glass-shell] done")
           PY
 
+      - name: Strip candidate serial numbers and code hints
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          PATH = "app/src/main/java/com/typefree/ime/ime/candidates/CandidateStrips.kt"
+          MARK = "TF_BARE_CANDIDATE_CHIP"
+
+          p = pathlib.Path(PATH)
+          if not p.is_file():
+              sys.exit("[bare-chip] missing " + PATH)
+          s = p.read_text(encoding="utf-8")
+          if MARK in s:
+              print("[bare-chip] already patched")
+              raise SystemExit(0)
+
+          pairs = [
+              (
+                  "    val indexFontSp = ((10.8f + metrics.candidateFontScale.level * 0.8f) * metrics.widthScale).sp\n"
+                  "    val hintFontSp = ((10.2f + metrics.candidateFontScale.level * 0.8f) * metrics.widthScale).sp\n",
+                  "    // " + MARK + "\n",
+              ),
+              (
+                  "            if (index < 3) {\n"
+                  "                Text(\n"
+                  "                    text = \"${index + 1}\",\n"
+                  "                    style = TextStyle(\n"
+                  "                        color = palette.keyTextMuted,\n"
+                  "                        fontSize = indexFontSp,\n"
+                  "                        lineHeight = (indexFontSp.value + 2f).sp,\n"
+                  "                        fontFamily = FontFamily.Monospace,\n"
+                  "                        fontWeight = FontWeight.SemiBold,\n"
+                  "                        platformStyle = PlatformTextStyle(includeFontPadding = false)\n"
+                  "                    )\n"
+                  "                )\n"
+                  "            }\n",
+                  "",
+              ),
+              (
+                  "            if (cand.codeHint.isNotEmpty()) {\n"
+                  "                Text(\n"
+                  "                    text = \"〔${cand.codeHint}〕\",\n"
+                  "                    style = TextStyle(\n"
+                  "                        color = palette.keyTextMuted,\n"
+                  "                        fontSize = hintFontSp,\n"
+                  "                        lineHeight = (hintFontSp.value + 2f).sp,\n"
+                  "                        fontFamily = FontFamily.Monospace,\n"
+                  "                        platformStyle = PlatformTextStyle(includeFontPadding = false)\n"
+                  "                    ),\n"
+                  "                    maxLines = 1\n"
+                  "                )\n"
+                  "            }\n",
+                  "",
+              ),
+          ]
+
+          for old, new in pairs:
+              if s.count(old) != 1:
+                  sys.exit("[bare-chip] anchor not found :: " + old.splitlines()[0].strip())
+              s = s.replace(old, new, 1)
+
+          p.write_text(s, encoding="utf-8")
+          print("[bare-chip] patched " + PATH)
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=94/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi12/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=95/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi13/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -790,6 +855,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi12
+          name: TypeFree-3.9.6-wubi13
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
