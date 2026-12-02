@@ -1707,11 +1707,168 @@ jobs:
           print("[commit-epoch] done")
           PY
 
+      - name: Milky frosted full-bleed layout
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[milky] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[milky] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[milky] patched " + path)
+
+          KEY = "app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt"
+          if "topStart = settings.glassCornerDp" in pathlib.Path(KEY).read_text(encoding="utf-8"):
+              print("[milky] already patched")
+              raise SystemExit(0)
+
+          must(KEY, [
+              (
+                  "            .padding(horizontal = 6.dp)\n"
+                  "            .clip(RoundedCornerShape(settings.glassCornerDp.coerceIn(0, 48).dp))",
+                  "            .clip(\n"
+                  "                RoundedCornerShape(\n"
+                  "                    topStart = settings.glassCornerDp.coerceIn(0, 48).dp,\n"
+                  "                    topEnd = settings.glassCornerDp.coerceIn(0, 48).dp\n"
+                  "                )\n"
+                  "            )",
+              ),
+              (
+                  "                    shape = RoundedCornerShape(settings.glassCornerDp.coerceIn(0, 48).dp)\n"
+                  "                )\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+                  "                    shape = RoundedCornerShape(\n"
+                  "                        topStart = settings.glassCornerDp.coerceIn(0, 48).dp,\n"
+                  "                        topEnd = settings.glassCornerDp.coerceIn(0, 48).dp\n"
+                  "                    )\n"
+                  "                )\n"
+                  "                .padding(bottom = KeyboardMetrics.resolveImeSystemBottomInsetDp(",
+              ),
+              (
+                  "alpha = settings.glassMilk.coerceIn(0, 100) / 100f * 0.30f",
+                  "alpha = settings.glassMilk.coerceIn(0, 100) / 100f * 0.60f",
+              ),
+          ])
+
+          must("app/src/main/java/com/typefree/ime/ime/ComposeInputMethodService.kt", [(
+              "        runCatching {\n"
+              "            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))\n"
+              "            w.decorView?.setBackgroundColor(Color.TRANSPARENT)\n"
+              "            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n"
+              "            w.setDimAmount(0f)\n"
+              "        }",
+              "        runCatching {\n"
+              "            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))\n"
+              "            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n"
+              "            w.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)\n"
+              "            w.setDimAmount(0f)\n"
+              "            w.decorView?.let { decor ->\n"
+              "                decor.setBackgroundColor(Color.TRANSPARENT)\n"
+              "                decor.background = null\n"
+              "            }\n"
+              "        }",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/Models.kt", [
+              (
+                  "    val glassCanvasAlpha: Float = 1.0f, // 整块键盘背景不透明度 0.15..1.0",
+                  "    val glassCanvasAlpha: Float = 0.54f, // 整块键盘背景不透明度 0.15..1.0",
+              ),
+              (
+                  "    val glassRimWidthDp: Float = 1.3f, // 高光线宽 dp 0.5..12",
+                  "    val glassRimWidthDp: Float = 1.5f, // 高光线宽 dp 0.5..12",
+              ),
+              (
+                  "    val glassRimStrength: Int = 55, // 高光强度 % 0..100",
+                  "    val glassRimStrength: Int = 82, // 高光强度 % 0..100",
+              ),
+              (
+                  "    val glassMilk: Int = 5, // 乳白 % 0..100",
+                  "    val glassMilk: Int = 26, // 乳白 % 0..100",
+              ),
+              (
+                  "    val glassCornerDp: Int = 22, // 键盘圆角 dp 0..48",
+                  "    val glassCornerDp: Int = 26, // 键盘圆角 dp 0..48",
+              ),
+          ])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [
+              (
+                  "                glassCanvasAlpha = if (raw.contains(\"\\\"glassCanvasAlpha\\\"\")) {\n"
+                  "                    parsed.glassCanvasAlpha.coerceIn(0.15f, 1.0f)\n"
+                  "                } else {\n"
+                  "                    1.0f\n"
+                  "                },",
+                  "                glassCanvasAlpha = if (raw.contains(\"\\\"glassCanvasAlpha\\\"\")) {\n"
+                  "                    parsed.glassCanvasAlpha.coerceIn(0.15f, 1.0f)\n"
+                  "                } else {\n"
+                  "                    0.54f\n"
+                  "                },",
+              ),
+              (
+                  "                glassRimWidthDp = if (raw.contains(\"\\\"glassRimWidthDp\\\"\")) {\n"
+                  "                    parsed.glassRimWidthDp.coerceIn(0.5f, 12.0f)\n"
+                  "                } else {\n"
+                  "                    1.3f\n"
+                  "                },",
+                  "                glassRimWidthDp = if (raw.contains(\"\\\"glassRimWidthDp\\\"\")) {\n"
+                  "                    parsed.glassRimWidthDp.coerceIn(0.5f, 12.0f)\n"
+                  "                } else {\n"
+                  "                    1.5f\n"
+                  "                },",
+              ),
+              (
+                  "                glassRimStrength = if (raw.contains(\"\\\"glassRimStrength\\\"\")) {\n"
+                  "                    parsed.glassRimStrength.coerceIn(0, 100)\n"
+                  "                } else {\n"
+                  "                    55\n"
+                  "                },",
+                  "                glassRimStrength = if (raw.contains(\"\\\"glassRimStrength\\\"\")) {\n"
+                  "                    parsed.glassRimStrength.coerceIn(0, 100)\n"
+                  "                } else {\n"
+                  "                    82\n"
+                  "                },",
+              ),
+              (
+                  "                glassMilk = if (raw.contains(\"\\\"glassMilk\\\"\")) {\n"
+                  "                    parsed.glassMilk.coerceIn(0, 100)\n"
+                  "                } else {\n"
+                  "                    5\n"
+                  "                },",
+                  "                glassMilk = if (raw.contains(\"\\\"glassMilk\\\"\")) {\n"
+                  "                    parsed.glassMilk.coerceIn(0, 100)\n"
+                  "                } else {\n"
+                  "                    26\n"
+                  "                },",
+              ),
+              (
+                  "                glassCornerDp = if (raw.contains(\"\\\"glassCornerDp\\\"\")) {\n"
+                  "                    parsed.glassCornerDp.coerceIn(0, 48)\n"
+                  "                } else {\n"
+                  "                    22\n"
+                  "                },",
+                  "                glassCornerDp = if (raw.contains(\"\\\"glassCornerDp\\\"\")) {\n"
+                  "                    parsed.glassCornerDp.coerceIn(0, 48)\n"
+                  "                } else {\n"
+                  "                    26\n"
+                  "                },",
+              ),
+          ])
+          print("[milky] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=99/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi17/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=100/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi18/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1727,6 +1884,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi17
+          name: TypeFree-3.9.6-wubi18
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
