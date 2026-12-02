@@ -1864,11 +1864,120 @@ jobs:
           print("[milky] done")
           PY
 
+      - name: True transparent window and milky white preset
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[milky2] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[milky2] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[milky2] patched " + path)
+
+          SVC = "app/src/main/java/com/typefree/ime/ime/ComposeInputMethodService.kt"
+          if "window?.window?.decorView?.post" in pathlib.Path(SVC).read_text(encoding="utf-8"):
+              print("[milky2] already patched")
+              raise SystemExit(0)
+
+          must(SVC, [
+              (
+                  "        runCatching {\n"
+                  "            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))\n"
+                  "            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n"
+                  "            w.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)\n"
+                  "            w.setDimAmount(0f)\n"
+                  "            w.decorView?.let { decor ->\n"
+                  "                decor.setBackgroundColor(Color.TRANSPARENT)\n"
+                  "                decor.background = null\n"
+                  "            }\n"
+                  "        }",
+                  "        runCatching {\n"
+                  "            w.setBackgroundDrawable(null)\n"
+                  "            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)\n"
+                  "            w.clearFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)\n"
+                  "            w.setDimAmount(0f)\n"
+                  "            w.decorView?.let { decor ->\n"
+                  "                decor.setBackgroundColor(Color.TRANSPARENT)\n"
+                  "                decor.background = null\n"
+                  "            }\n"
+                  "        }",
+              ),
+              (
+                  "    override fun onWindowShown() {\n"
+                  "        super.onWindowShown()\n"
+                  "        attachViewTreeOwners()\n"
+                  "        applyTransparentWindowBackground()\n",
+                  "    override fun onWindowShown() {\n"
+                  "        super.onWindowShown()\n"
+                  "        attachViewTreeOwners()\n"
+                  "        applyTransparentWindowBackground()\n"
+                  "        // Dialog.show() 是异步的，随后还会套一次主题背景，必须在下一帧再清一遍\n"
+                  "        window?.window?.decorView?.post { applyTransparentWindowBackground() }\n",
+              ),
+          ])
+
+          THEME = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          must(THEME, [
+              (
+                  "private val MilkKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFE9DFD2),\n"
+                  "    keyCapBg = Color(0xE8FFFDF8),\n"
+                  "    keyCapSecondaryBg = Color(0xFFF4ECE0),\n"
+                  "    keyBorder = Color(0xFFFFFBF3),\n"
+                  "    keyShadow = Color(0xFFC3B4A2),\n"
+                  "    keyTextPrimary = Color(0xFF3A2E22),\n"
+                  "    keyTextMuted = Color(0xFF7A6A58),\n"
+                  "    capsuleTrackBg = Color(0xFFE6DACA),\n"
+                  "    capsuleSelectedBg = Color(0xFFF6EFE4),\n"
+                  "    cardElevatedBg = Color(0xFFFBF6EE)\n"
+                  ")",
+                  "private val MilkKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFF1ECE4),\n"
+                  "    keyCapBg = Color(0xE8FFFFFF),\n"
+                  "    keyCapSecondaryBg = Color(0xFFF3EFE8),\n"
+                  "    keyBorder = Color(0xFFFFFFFF),\n"
+                  "    keyShadow = Color(0xFFC8BEB2),\n"
+                  "    keyTextPrimary = Color(0xFF332E28),\n"
+                  "    keyTextMuted = Color(0xFF6E655A),\n"
+                  "    capsuleTrackBg = Color(0xFFE7E1D8),\n"
+                  "    capsuleSelectedBg = Color(0xFFF7F4EE),\n"
+                  "    cardElevatedBg = Color(0xFFFBF8F3)\n"
+                  ")",
+              ),
+          ])
+
+          must("app/src/main/java/com/typefree/ime/data/Models.kt", [(
+              "    val glassThemeVariant: String = \"mint\", // mint / jade / ice",
+              "    val glassThemeVariant: String = \"milk\", // mint / jade / ice / sakura / milk / lime / aurora",
+          )])
+
+          must("app/src/main/java/com/typefree/ime/data/AppRepository.kt", [(
+              "                glassThemeVariant = if (raw.contains(\"\\\"glassThemeVariant\\\"\")) {\n"
+              "                    parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\", \"sakura\", \"milk\", \"lime\", \"aurora\") } ?: \"mint\"\n"
+              "                } else {\n"
+              "                    \"mint\"\n"
+              "                },",
+              "                glassThemeVariant = if (raw.contains(\"\\\"glassThemeVariant\\\"\")) {\n"
+              "                    parsed.glassThemeVariant.takeIf { it in setOf(\"mint\", \"jade\", \"ice\", \"sakura\", \"milk\", \"lime\", \"aurora\") } ?: \"milk\"\n"
+              "                } else {\n"
+              "                    \"milk\"\n"
+              "                },",
+          )])
+          print("[milky2] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=100/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi18/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=101/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi19/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1884,6 +1993,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi18
+          name: TypeFree-3.9.6-wubi19
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
