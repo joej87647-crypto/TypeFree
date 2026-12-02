@@ -1647,11 +1647,71 @@ jobs:
           print("[color-line] done")
           PY
 
+      - name: Fix repeated commit prediction dedupe
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[commit-epoch] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[commit-epoch] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[commit-epoch] patched " + path)
+
+          COORD = "core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt"
+          if "commitEpoch" in pathlib.Path(COORD).read_text(encoding="utf-8"):
+              print("[commit-epoch] already patched")
+              raise SystemExit(0)
+
+          must(COORD, [(
+              "    fun recordCommittedPreview(text: String) {\n"
+              "        if (text.isNotEmpty()) {\n"
+              "            lastCommittedPreview = text\n"
+              "        }\n"
+              "    }",
+              "    // 每次真实上屏递增，用于把「同一字连打」识别成两次独立 commit\n"
+              "    var commitEpoch: Long = 0L\n"
+              "        private set\n"
+              "\n"
+              "    fun recordCommittedPreview(text: String) {\n"
+              "        if (text.isNotEmpty()) {\n"
+              "            lastCommittedPreview = text\n"
+              "            commitEpoch += 1\n"
+              "        }\n"
+              "    }",
+          )])
+
+          CTRL = "app/src/main/java/com/typefree/ime/ime/TypingController.kt"
+          must(CTRL, [
+              (
+                  "    private var lastReportedCodetableCommit: String = \"\"",
+                  "    private var lastReportedCommitEpoch: Long = 0L",
+              ),
+              (
+                  "        val text = enh.coordinator.lastCommittedPreview.trim()\n"
+                  "        if (text.isEmpty() || text == lastReportedCodetableCommit) return false\n"
+                  "        lastReportedCodetableCommit = text\n",
+                  "        val epoch = enh.coordinator.commitEpoch\n"
+                  "        if (epoch == lastReportedCommitEpoch) return false\n"
+                  "        lastReportedCommitEpoch = epoch\n"
+                  "        val text = enh.coordinator.lastCommittedPreview.trim()\n"
+                  "        if (text.isEmpty()) return false\n",
+              ),
+          ])
+          print("[commit-epoch] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=98/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi16/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=99/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi17/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1667,6 +1727,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi16
+          name: TypeFree-3.9.6-wubi17
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
