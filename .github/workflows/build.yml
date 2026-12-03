@@ -2018,11 +2018,137 @@ jobs:
           print("[revert] done")
           PY
 
+      - name: Replace presets with four new styles
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          def must(path, pairs):
+              p = pathlib.Path(path)
+              if not p.is_file():
+                  sys.exit("[four] missing " + path)
+              s = p.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  if s.count(old) != 1:
+                      sys.exit("[four] anchor not found in " + path + " :: " + old.splitlines()[0].strip())
+                  s = s.replace(old, new, 1)
+              p.write_text(s, encoding="utf-8")
+              print("[four] patched " + path)
+
+          THEME = "app/src/main/java/com/typefree/ime/ui/theme/Theme.kt"
+          if "SteampunkKeyboardPalette" in pathlib.Path(THEME).read_text(encoding="utf-8"):
+              print("[four] already patched")
+              raise SystemExit(0)
+
+          must(THEME, [
+              (
+                  "val LocalTypeFreeKeyboardPalette = staticCompositionLocalOf { LightKeyboardPalette }",
+                  "// 四套新风格\n"
+                  "private val SteampunkKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFE8E4DC),\n"
+                  "    keyCapBg = Color(0xFFFFFDF8),\n"
+                  "    keyCapSecondaryBg = Color(0xFFECE6DC),\n"
+                  "    keyBorder = Color(0xFFA68A5A),\n"
+                  "    keyShadow = Color(0xFF9A968E),\n"
+                  "    keyTextPrimary = Color(0xFF342A20),\n"
+                  "    keyTextMuted = Color(0xFF6E6355),\n"
+                  "    capsuleTrackBg = Color(0xFFDDD8CE),\n"
+                  "    capsuleSelectedBg = Color(0xFFF5F1E8),\n"
+                  "    cardElevatedBg = Color(0xFFF7F4EC)\n"
+                  ")\n\n"
+                  "private val GlassKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFAACEE0),\n"
+                  "    keyCapBg = Color(0xE8EAF6FC),\n"
+                  "    keyCapSecondaryBg = Color(0xFFD6EAF6),\n"
+                  "    keyBorder = Color(0xFFFFFFFF),\n"
+                  "    keyShadow = Color(0xFF7A9CB4),\n"
+                  "    keyTextPrimary = Color(0xFF14384E),\n"
+                  "    keyTextMuted = Color(0xFF4A6E84),\n"
+                  "    capsuleTrackBg = Color(0xFFC4DEEA),\n"
+                  "    capsuleSelectedBg = Color(0xFFE4F2FA),\n"
+                  "    cardElevatedBg = Color(0xFFEDF6FC)\n"
+                  ")\n\n"
+                  "private val PorcelainKeyboardPalette = LightKeyboardPalette.copy(\n"
+                  "    keyboardCanvas = Color(0xFFEEEEF0),\n"
+                  "    keyCapBg = Color(0xFFFFFFFF),\n"
+                  "    keyCapSecondaryBg = Color(0xFFF0F0F4),\n"
+                  "    keyBorder = Color(0xFF9898A0),\n"
+                  "    keyShadow = Color(0xFFC8C8D0),\n"
+                  "    keyTextPrimary = Color(0xFF34343A),\n"
+                  "    keyTextMuted = Color(0xFF6E6E76),\n"
+                  "    capsuleTrackBg = Color(0xFFE4E4E8),\n"
+                  "    capsuleSelectedBg = Color(0xFFF6F6F8),\n"
+                  "    cardElevatedBg = Color(0xFFF8F8FA)\n"
+                  ")\n\n"
+                  "val LocalTypeFreeKeyboardPalette = staticCompositionLocalOf { LightKeyboardPalette }",
+              ),
+              (
+                  "        when (glassThemeVariant) {\n"
+                  "            \"jade\" -> JadeKeyboardPalette\n"
+                  "            \"ice\" -> IceKeyboardPalette\n"
+                  "            \"sakura\" -> SakuraKeyboardPalette\n"
+                  "            \"milk\" -> MilkKeyboardPalette\n"
+                  "            \"lime\" -> LimeKeyboardPalette\n"
+                  "            \"aurora\" -> AuroraKeyboardPalette\n"
+                  "            else -> LightKeyboardPalette\n"
+                  "        }",
+                  "        when (glassThemeVariant) {\n"
+                  "            \"steampunk\" -> SteampunkKeyboardPalette\n"
+                  "            \"porcelain\" -> PorcelainKeyboardPalette\n"
+                  "            \"sakura\" -> SakuraKeyboardPalette\n"
+                  "            else -> GlassKeyboardPalette\n"
+                  "        }",
+              ),
+          ])
+
+          SETTINGS = "app/src/main/java/com/typefree/ime/ui/screens/GeneralSettingsScreen.kt"
+          must(SETTINGS, [
+              (
+                  "                            listOf(\n"
+                  "                                \"mint\" to tr(\"薄荷\", \"Mint\", \"薄荷\"),\n"
+                  "                                \"jade\" to tr(\"翠玉\", \"Jade\", \"翠玉\"),\n"
+                  "                                \"ice\" to tr(\"冰蓝\", \"Ice\", \"冰藍\"),\n"
+                  "                                \"sakura\" to tr(\"樱花\", \"Sakura\", \"櫻花\"),\n"
+                  "                                \"milk\" to tr(\"奶咖\", \"Milk\", \"奶咖\"),\n"
+                  "                                \"lime\" to tr(\"青柠\", \"Lime\", \"青檸\"),\n"
+                  "                                \"aurora\" to tr(\"极光\", \"Aurora\", \"極光\")\n"
+                  "                            ).forEach { (id, label) ->",
+                  "                            listOf(\n"
+                  "                                \"glass\" to tr(\"玻璃\", \"Glass\", \"玻璃\"),\n"
+                  "                                \"steampunk\" to tr(\"蒸汽朋克\", \"Steampunk\", \"蒸汽朋克\"),\n"
+                  "                                \"sakura\" to tr(\"樱花\", \"Sakura\", \"櫻花\"),\n"
+                  "                                \"porcelain\" to tr(\"白瓷\", \"Porcelain\", \"白瓷\")\n"
+                  "                            ).forEach { (id, label) ->",
+              ),
+          ])
+
+          REPO = "app/src/main/java/com/typefree/ime/data/AppRepository.kt"
+          must(REPO, [
+              (
+                  "setOf(\"mint\", \"jade\", \"ice\", \"sakura\", \"milk\", \"lime\", \"aurora\")",
+                  "setOf(\"glass\", \"steampunk\", \"sakura\", \"porcelain\")",
+              ),
+              (
+                  "                    \"milk\"\n"
+                  "                },",
+                  "                    \"glass\"\n"
+                  "                },",
+              ),
+          ])
+
+          MODELS = "app/src/main/java/com/typefree/ime/data/Models.kt"
+          must(MODELS, [(
+              "    val glassThemeVariant: String = \"milk\", // mint / jade / ice / sakura / milk / lime / aurora",
+              "    val glassThemeVariant: String = \"glass\", // glass / steampunk / sakura / porcelain",
+          )])
+          print("[four] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=102/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi20/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=103/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi21/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2038,6 +2164,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi20
+          name: TypeFree-3.9.6-wubi21
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
