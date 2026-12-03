@@ -2144,11 +2144,152 @@ jobs:
           print("[four] done")
           PY
 
+      - name: 3D keycap rendering
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          PATH = "app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt"
+          MARK = "TF_3D_KEYCAP"
+
+          p = pathlib.Path(PATH)
+          if not p.is_file():
+              sys.exit("[3d] missing " + PATH)
+          s = p.read_text(encoding="utf-8")
+          if MARK in s:
+              print("[3d] already patched")
+              raise SystemExit(0)
+
+          pairs = []
+
+          # 1) Brush import
+          pairs.append((
+              "import androidx.compose.ui.graphics.Color\n",
+              "import androidx.compose.ui.graphics.Brush\n"
+              "import androidx.compose.ui.graphics.Color\n",
+          ))
+
+          # 2) 加厚侧墙
+          pairs.append((
+              "private val KEY_BOTTOM_RIM = 1.25.dp",
+              "private val KEY_BOTTOM_RIM = 3.5.dp",
+          ))
+
+          # 3) 键帽绘制：渐变 + 侧墙 + 顶部高光
+          old = (
+              "    val shape = RoundedCornerShape(cornerRadius)\n"
+              "    val density = LocalDensity.current\n"
+              "    val pressTranslatePx = with(density) { 1.dp.toPx() }\n"
+              "\n"
+              "    Box(\n"
+              "        modifier = modifier\n"
+              "            .fillMaxSize()\n"
+              "            .graphicsLayer {\n"
+              "                translationY = if (isPressed) pressTranslatePx else 0f\n"
+              "            }\n"
+              "            .clip(shape)\n"
+              "            .background(if (isPressed) Color.Transparent else shadowColor)\n"
+              "    ) {\n"
+              "        Box(\n"
+              "            modifier = Modifier\n"
+              "                .fillMaxSize()\n"
+              "                .padding(bottom = if (isPressed) 0.dp else KEY_BOTTOM_RIM)\n"
+              "                .clip(shape)\n"
+              "                .background(faceColor)\n"
+              "                .then(\n"
+              "                    if (borderColor != Color.Transparent) {\n"
+              "                        Modifier.border(borderWidth, borderColor, shape)\n"
+              "                    } else {\n"
+              "                        Modifier\n"
+              "                    }\n"
+              "                ),\n"
+              "            content = content\n"
+              "        )\n"
+              "    }"
+          )
+          new = (
+              "    // " + MARK + "：顶面纵向渐变 + 加厚侧墙 + 顶部内高光\n"
+              "    val shape = RoundedCornerShape(cornerRadius)\n"
+              "    val density = LocalDensity.current\n"
+              "    val pressTranslatePx = with(density) { 1.dp.toPx() }\n"
+              "\n"
+              "    val faceLight = Color(\n"
+              "        red = (faceColor.red + (1f - faceColor.red) * 0.12f).coerceIn(0f, 1f),\n"
+              "        green = (faceColor.green + (1f - faceColor.green) * 0.12f).coerceIn(0f, 1f),\n"
+              "        blue = (faceColor.blue + (1f - faceColor.blue) * 0.12f).coerceIn(0f, 1f),\n"
+              "        alpha = faceColor.alpha\n"
+              "    )\n"
+              "    val faceDark = Color(\n"
+              "        red = (faceColor.red * 0.93f).coerceIn(0f, 1f),\n"
+              "        green = (faceColor.green * 0.93f).coerceIn(0f, 1f),\n"
+              "        blue = (faceColor.blue * 0.93f).coerceIn(0f, 1f),\n"
+              "        alpha = faceColor.alpha\n"
+              "    )\n"
+              "    val sideColor = Color(\n"
+              "        red = (shadowColor.red * 0.78f).coerceIn(0f, 1f),\n"
+              "        green = (shadowColor.green * 0.78f).coerceIn(0f, 1f),\n"
+              "        blue = (shadowColor.blue * 0.78f).coerceIn(0f, 1f),\n"
+              "        alpha = shadowColor.alpha\n"
+              "    )\n"
+              "    val faceBrush = Brush.verticalGradient(colors = listOf(faceLight, faceDark))\n"
+              "\n"
+              "    Box(\n"
+              "        modifier = modifier\n"
+              "            .fillMaxSize()\n"
+              "            .graphicsLayer {\n"
+              "                translationY = if (isPressed) pressTranslatePx else 0f\n"
+              "            }\n"
+              "            .clip(shape)\n"
+              "            .background(if (isPressed) Color.Transparent else sideColor)\n"
+              "    ) {\n"
+              "        Box(\n"
+              "            modifier = Modifier\n"
+              "                .fillMaxSize()\n"
+              "                .padding(bottom = if (isPressed) 0.dp else KEY_BOTTOM_RIM)\n"
+              "                .clip(shape)\n"
+              "                .background(faceBrush)\n"
+              "                .then(\n"
+              "                    if (borderColor != Color.Transparent) {\n"
+              "                        Modifier.border(borderWidth, borderColor, shape)\n"
+              "                    } else {\n"
+              "                        Modifier\n"
+              "                    }\n"
+              "                )\n"
+              "        ) {\n"
+              "            Box(\n"
+              "                modifier = Modifier\n"
+              "                    .fillMaxWidth()\n"
+              "                    .fillMaxHeight(0.34f)\n"
+              "                    .background(\n"
+              "                        Brush.verticalGradient(\n"
+              "                            colors = listOf(\n"
+              "                                Color.White.copy(alpha = 0.26f),\n"
+              "                                Color.White.copy(alpha = 0f)\n"
+              "                            )\n"
+              "                        )\n"
+              "                    )\n"
+              "            )\n"
+              "            content()\n"
+              "        }\n"
+              "    }"
+          )
+          pairs.append((old, new))
+
+          for o, n in pairs:
+              if s.count(o) != 1:
+                  sys.exit("[3d] anchor not found :: " + o.splitlines()[0].strip())
+              s = s.replace(o, n, 1)
+
+          p.write_text(s, encoding="utf-8")
+          print("[3d] patched " + PATH)
+          print("[3d] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=103/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi21/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=104/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi22/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2164,6 +2305,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi21
+          name: TypeFree-3.9.6-wubi22
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
