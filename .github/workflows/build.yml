@@ -2579,11 +2579,120 @@ jobs:
           print("[learn] patched " + PATH)
           PY
 
+      - name: Prefer learned user words at the front
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          P = "core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt"
+          p = pathlib.Path(P)
+          if not p.is_file():
+              sys.exit("[front] missing " + P)
+          s = p.read_text(encoding="utf-8")
+          if "extraUserSlots" in s:
+              print("[front] already patched")
+              raise SystemExit(0)
+
+          old = "\n".join([
+              "        for (userWord in lookupValidExtraUserWords(rawBuffer)) {",
+              "            if (!seenWords.add(userWord)) continue",
+              "            slots.add(",
+              "                CandidateSlot(",
+              "                    candidate = EnhancedCandidate(",
+              "                        displayText = userWord,",
+              "                        commitText = userWord,",
+              "                        codeHint = \"\",",
+              "                        action = CommitAction.PlainText(userWord, fromRimeNative = false)",
+              "                    ),",
+              "                    rimeIndex = null",
+              "                )",
+              "            )",
+              "        }",
+              "",
+              "        return applyShadowPinning(slots)",
+          ])
+          new = "\n".join([
+              "        val extraUserSlots = ArrayList<CandidateSlot>()",
+              "        for (userWord in lookupValidExtraUserWords(rawBuffer)) {",
+              "            if (!seenWords.add(userWord)) continue",
+              "            extraUserSlots.add(",
+              "                CandidateSlot(",
+              "                    candidate = EnhancedCandidate(",
+              "                        displayText = userWord,",
+              "                        commitText = userWord,",
+              "                        codeHint = \"\",",
+              "                        action = CommitAction.PlainText(userWord, fromRimeNative = false)",
+              "                    ),",
+              "                    rimeIndex = null",
+              "                )",
+              "            )",
+              "        }",
+              "",
+              "        return applyShadowPinning(extraUserSlots + slots)",
+          ])
+          if s.count(old) != 1:
+              sys.exit("[front] anchor not found")
+          s = s.replace(old, new, 1)
+          p.write_text(s, encoding="utf-8")
+          print("[front] patched " + P)
+          PY
+
+      - name: Refresh wubi preset on upgrade
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          P = "app/src/main/java/com/typefree/ime/ime/engine/RimeDataManager.kt"
+          p = pathlib.Path(P)
+          if not p.is_file():
+              sys.exit("[preset] missing " + P)
+          s = p.read_text(encoding="utf-8")
+          if "wubiPresetRefresh" in s:
+              print("[preset] already patched")
+              raise SystemExit(0)
+
+          ver_old = "const val BUILTIN_ASSETS_VERSION = \"3.9.1-sp6\""
+          ver_new = "const val BUILTIN_ASSETS_VERSION = \"3.9.1-sp7\""
+          if s.count(ver_old) != 1:
+              sys.exit("[preset] version anchor not found")
+          s = s.replace(ver_old, ver_new, 1)
+
+          anchor = "            File(sharedDir, BUILTIN_ASSETS_VERSION_FILENAME).writeText(BUILTIN_ASSETS_VERSION, Charsets.UTF_8)\n            return"
+          if s.count(anchor) != 1:
+              sys.exit("[preset] write anchor not found")
+
+          block = "\n".join([
+              "            if (effectiveForce) {",
+              "                // wubiPresetRefresh: keep the 五笔 preset in sync with the APK on upgrade",
+              "                runCatching {",
+              "                    ctx.assets.open(\"preset_schemas/wubi86_preset.zip\").use { zin ->",
+              "                        ZipInputStream(zin).use { zis ->",
+              "                            var entry = zis.nextEntry",
+              "                            while (entry != null) {",
+              "                                if (!entry.isDirectory) {",
+              "                                    val name = entry.name",
+              "                                    if (name == \"wubi86.schema.yaml\" || name == \"wubi86.dict.yaml\" || name == \"wubi86_mix.schema.yaml\") {",
+              "                                        FileOutputStream(File(sharedDir, name)).use { fos -> zis.copyTo(fos) }",
+              "                                    }",
+              "                                }",
+              "                                zis.closeEntry()",
+              "                                entry = zis.nextEntry",
+              "                            }",
+              "                        }",
+              "                    }",
+              "                }",
+              "            }",
+          ])
+          s = s.replace(anchor, block + "\n" + anchor, 1)
+          p.write_text(s, encoding="utf-8")
+          print("[preset] patched " + P)
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=110/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi28/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=111/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi29/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2599,6 +2708,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi28
+          name: TypeFree-3.9.6-wubi29
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
