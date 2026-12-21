@@ -2504,77 +2504,66 @@ jobs:
               print("[learn] already patched")
               raise SystemExit(0)
 
-          methods = '''
-    private val prefixLearningFile: File?
-        get() = userDir?.let { File(it, "prefix_learn.tsv") }
-
-    private fun recordPrefixLearning(text: String, code: String) {
-        if (text.isEmpty() || code.length < 2 || !code.all { it in 'a'..'z' }) return
-        for (len in 1..2) {
-            addRuntimeUserPhrase(text, code.substring(0, len))
-        }
-        val f = prefixLearningFile ?: return
-        runCatching {
-            f.appendText(text + "\\t" + code.take(2) + "\\n", StandardCharsets.UTF_8)
-        }
-    }
-
-    private fun loadPrefixLearning() {
-        val f = prefixLearningFile ?: return
-        if (!f.isFile) return
-        runCatching {
-            f.forEachLine(StandardCharsets.UTF_8) { raw ->
-                val parts = raw.split('\\t')
-                if (parts.size >= 2) {
-                    val text = parts[0].trim()
-                    val prefix = parts[1].trim()
-                    if (text.isNotEmpty() && prefix.isNotEmpty()) addRuntimeUserPhrase(text, prefix)
-                }
-            }
-        }
-    }
-'''
+          methods = "\n".join([
+              "    private val prefixLearningFile: File?",
+              "        get() = userDir?.let { File(it, \"prefix_learn.tsv\") }",
+              "",
+              "    private fun recordPrefixLearning(text: String, code: String) {",
+              "        if (text.isEmpty() || code.length < 2 || !code.all { it in 'a'..'z' }) return",
+              "        for (len in 1..2) {",
+              "            addRuntimeUserPhrase(text, code.substring(0, len))",
+              "        }",
+              "        val f = prefixLearningFile ?: return",
+              "        runCatching {",
+              "            f.appendText(text + \"\\t\" + code.take(2) + \"\\n\", StandardCharsets.UTF_8)",
+              "        }",
+              "    }",
+              "",
+              "    private fun loadPrefixLearning() {",
+              "        val f = prefixLearningFile ?: return",
+              "        if (!f.isFile) return",
+              "        runCatching {",
+              "            f.forEachLine(StandardCharsets.UTF_8) { raw ->",
+              "                val parts = raw.split('\\t')",
+              "                if (parts.size >= 2) {",
+              "                    val text = parts[0].trim()",
+              "                    val prefix = parts[1].trim()",
+              "                    if (text.isNotEmpty() && prefix.isNotEmpty()) addRuntimeUserPhrase(text, prefix)",
+              "                }",
+              "            }",
+              "        }",
+              "    }",
+          ])
           anchor = "    fun setXiaoheDirectCommandsEnabled(enabled: Boolean) {"
           if anchor not in s:
               sys.exit("[learn] method anchor missing")
           s = s.replace(anchor, methods + "\n" + anchor, 1)
 
-          load_anchor = """        coordinator.setUserEnglishLexiconStore(userEnglishLexiconStore)
-        userDirectCommandRegistry?.loadFromDisk()
-    }"""
+          load_anchor = "        coordinator.setUserEnglishLexiconStore(userEnglishLexiconStore)\n        userDirectCommandRegistry?.loadFromDisk()\n    }"
           if load_anchor not in s:
               sys.exit("[learn] load anchor missing")
           s = s.replace(
               load_anchor,
-              load_anchor.replace(
-                  "        userDirectCommandRegistry?.loadFromDisk()",
-                  "        userDirectCommandRegistry?.loadFromDisk()\n        loadPrefixLearning()",
-              ),
+              "        coordinator.setUserEnglishLexiconStore(userEnglishLexiconStore)\n        userDirectCommandRegistry?.loadFromDisk()\n        loadPrefixLearning()\n    }",
               1,
           )
 
-          commit_anchor = """            is CoordinatorKeyOutcome.Commit -> {
-                syncUiState()
-                observeAsciiEnglishCommitIfEligible(outcome.action, fromChineseRawEnter)
-                trackPhraseSuggestionIfEligible(outcome.action, commitSourceCode)
-                handleCommitAction(outcome.action, outcome.feedToAutoLearn, outcome.ui.isComposing)
-            }"""
+          commit_anchor = "            is CoordinatorKeyOutcome.Commit -> {\n                syncUiState()\n                observeAsciiEnglishCommitIfEligible(outcome.action, fromChineseRawEnter)\n                trackPhraseSuggestionIfEligible(outcome.action, commitSourceCode)\n                handleCommitAction(outcome.action, outcome.feedToAutoLearn, outcome.ui.isComposing)\n            }"
           if commit_anchor not in s:
               sys.exit("[learn] commit anchor missing")
-          s = s.replace(
-              commit_anchor,
-              """            is CoordinatorKeyOutcome.Commit -> {
-                syncUiState()
-                observeAsciiEnglishCommitIfEligible(outcome.action, fromChineseRawEnter)
-                trackPhraseSuggestionIfEligible(outcome.action, commitSourceCode)
-                val plainLearning = outcome.action as? CommitAction.PlainText
-                if (plainLearning != null && commitSourceCode.isNotEmpty()) {
-                    recordPrefixLearning(plainLearning.text, commitSourceCode)
-                }
-                handleCommitAction(outcome.action, outcome.feedToAutoLearn, outcome.ui.isComposing)
-            }""",
-              1,
-          )
+          commit_new = "\n".join([
+              "            is CoordinatorKeyOutcome.Commit -> {",
+              "                syncUiState()",
+              "                observeAsciiEnglishCommitIfEligible(outcome.action, fromChineseRawEnter)",
+              "                trackPhraseSuggestionIfEligible(outcome.action, commitSourceCode)",
+              "                val plainLearning = outcome.action as? CommitAction.PlainText",
+              "                if (plainLearning != null && commitSourceCode.isNotEmpty()) {",
+              "                    recordPrefixLearning(plainLearning.text, commitSourceCode)",
+              "                }",
+              "                handleCommitAction(outcome.action, outcome.feedToAutoLearn, outcome.ui.isComposing)",
+              "            }",
+          ])
+          s = s.replace(commit_anchor, commit_new, 1)
 
           p.write_text(s, encoding="utf-8")
           print("[learn] patched " + PATH)
@@ -2583,8 +2572,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=108/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi26/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=109/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi27/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2600,6 +2589,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi26
+          name: TypeFree-3.9.6-wubi27
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
