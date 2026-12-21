@@ -2376,11 +2376,60 @@ jobs:
           print("[accent] done")
           PY
 
+      - name: Learn user word frequency
+        run: |
+          python3 - <<'PY'
+          import pathlib, shutil, zipfile, sys
+
+          ZIP = "app/src/main/assets/preset_schemas/wubi86_preset.zip"
+          if not pathlib.Path(ZIP).is_file():
+              sys.exit("[freq] preset zip missing")
+
+          tmp = ZIP + ".tmp"
+          with zipfile.ZipFile(ZIP) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+              for item in zin.infolist():
+                  data = zin.read(item.filename)
+                  if item.filename in ("wubi86.schema.yaml", "wubi86_mix.schema.yaml"):
+                      s = data.decode("utf-8")
+                      if "  enable_user_dict: false\n" in s:
+                          s = s.replace("  enable_user_dict: false\n", "  enable_user_dict: true\n")
+                      data = s.encode("utf-8")
+                  zout.writestr(item, data)
+          shutil.move(tmp, ZIP)
+
+          with zipfile.ZipFile(ZIP) as z:
+              for n in ("wubi86.schema.yaml", "wubi86_mix.schema.yaml"):
+                  s = z.read(n).decode("utf-8")
+                  ok = "  enable_user_dict: true\n" in s
+                  print(("  OK   " if ok else "  FAIL ") + n + " enable_user_dict")
+                  if not ok:
+                      sys.exit("[freq] schema patch failed: " + n)
+
+          P = pathlib.Path("core/src/main/kotlin/com/typefree/core/ime/profile/SchemaInspector.kt")
+          src = P.read_text(encoding="utf-8")
+          anchor = "            SchemaArchetype.FIXED_SHAPECODE -> SchemaProfile(\n"
+          i = src.find(anchor)
+          if i < 0:
+              sys.exit("[freq] SchemaInspector anchor not found")
+          head = src[:i]
+          seg = src[i:i + 700]
+          if "lockNaturalOrder = true" in seg:
+              seg = seg.replace("lockNaturalOrder = true", "lockNaturalOrder = false", 1)
+              src = head + seg + src[i + 700:]
+              P.write_text(src, encoding="utf-8")
+              print("[freq] FIXED_SHAPECODE lockNaturalOrder -> false")
+          elif "lockNaturalOrder = false" in seg:
+              print("[freq] already unlocked")
+          else:
+              sys.exit("[freq] lockNaturalOrder line not found")
+          print("[freq] done")
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=105/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi23/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=106/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi24/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2396,6 +2445,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi23
+          name: TypeFree-3.9.6-wubi24
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
