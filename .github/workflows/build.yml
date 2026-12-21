@@ -2688,11 +2688,40 @@ jobs:
           print("[preset] patched " + P)
           PY
 
+      - name: Remove prediction strip logo
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          P = "app/src/main/java/com/typefree/ime/ime/candidates/CandidateStrips.kt"
+          p = pathlib.Path(P)
+          if not p.is_file():
+              sys.exit("[nologo] missing " + P)
+          s = p.read_text(encoding="utf-8")
+          if "TF_NO_STRIP_LOGO" in s:
+              print("[nologo] already patched")
+              raise SystemExit(0)
+
+          old = "\n".join([
+              "        // 1. Stationary 28.dp Expand Button (identical position to TypeFreeTopBar)",
+              "        TopBarToolPanelButton(",
+              "            isOpen = isToolPanelOpen,",
+              "            onClick = onToggleToolPanel",
+              "        )",
+          ])
+          new = "        // TF_NO_STRIP_LOGO: logo button removed from prediction strip"
+          if s.count(old) != 1:
+              sys.exit("[nologo] anchor not found")
+          s = s.replace(old, new, 1)
+          p.write_text(s, encoding="utf-8")
+          print("[nologo] patched " + P)
+          PY
+
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=111/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi29/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=112/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=3.9.6-wubi30/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2708,6 +2737,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-3.9.6-wubi29
+          name: TypeFree-3.9.6-wubi30
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
