@@ -808,65 +808,10 @@ jobs:
            @Composable
            fun GeneralSettingsScreen(
                repository: AppRepository,
-          @@ -651,6 +662,356 @@
+          @@ -651,6 +662,301 @@
                                )
                            }
 
-          +                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-          +
-          +                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          +                        Text(
-          +                            text = tr("外观主题", "Appearance", "外觀主題"),
-          +                            style = MaterialTheme.typography.titleMedium,
-          +                            fontWeight = FontWeight.Bold
-          +                        )
-          +                        Text(
-          +                            text = tr(
-          +                                "切换宿主应用、内置语音键盘与悬浮语音胶囊的视觉配色",
-          +                                "Choose color theme across the app, keyboard, and floating voice bubble",
-          +                                "切換宿主應用、內建語音鍵盤與懸浮語音膠囊的視覺配色"
-          +                            ),
-          +                            style = MaterialTheme.typography.bodySmall,
-          +                            color = MaterialTheme.colorScheme.onSurfaceVariant
-          +                        )
-          +                    }
-          +
-          +                    Row(
-          +                        modifier = Modifier.fillMaxWidth(),
-          +                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-          +                    ) {
-          +                        GeneralThemeOptionCard(
-          +                            title = tr("浅色单色", "Light", "淺色單色"),
-          +                            subtitle = tr("TypeFree 经典", "Classic Mono", "TypeFree 經典"),
-          +                            preference = ThemePreference.LIGHT,
-          +                            selected = settings.themePreference == ThemePreference.LIGHT,
-          +                            onClick = {
-          +                                repository.updateSettings { it.copy(themePreference = ThemePreference.LIGHT) }
-          +                            },
-          +                            modifier = Modifier.weight(1f)
-          +                        )
-          +                        GeneralThemeOptionCard(
-          +                            title = tr("深色曜石", "Obsidian", "深色曜石"),
-          +                            subtitle = tr("沉浸暗色", "Pure Dark", "沉浸暗色"),
-          +                            preference = ThemePreference.DARK,
-          +                            selected = settings.themePreference == ThemePreference.DARK,
-          +                            onClick = {
-          +                                repository.updateSettings { it.copy(themePreference = ThemePreference.DARK) }
-          +                            },
-          +                            modifier = Modifier.weight(1f)
-          +                        )
-          +                        GeneralThemeOptionCard(
-          +                            title = tr("跟随系统", "System", "跟隨系統"),
-          +                            subtitle = tr("日夜自适应", "Auto Day/Night", "日夜自適應"),
-          +                            preference = ThemePreference.SYSTEM,
-          +                            selected = settings.themePreference == ThemePreference.SYSTEM,
-          +                            onClick = {
-          +                                repository.updateSettings { it.copy(themePreference = ThemePreference.SYSTEM) }
-          +                            },
-          +                            modifier = Modifier.weight(1f)
-          +                        )
-          +                    }
-          +
           +                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
           +
           +                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1161,7 +1106,7 @@ jobs:
           +                        valueRange = 0.2f..4f,
           +                        steps = 37
           +                    )
-          + 
+          +
                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
                            // Row 2: 记忆上一次键盘模式
