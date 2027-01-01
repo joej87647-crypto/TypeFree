@@ -52,7 +52,24 @@ jobs:
           diff --git a/app/src/main/java/com/typefree/ime/data/AppRepository.kt b/app/src/main/java/com/typefree/ime/data/AppRepository.kt
           --- a/app/src/main/java/com/typefree/ime/data/AppRepository.kt
           +++ b/app/src/main/java/com/typefree/ime/data/AppRepository.kt
-          @@ -556,6 +556,56 @@
+          @@ -429,6 +429,16 @@
+                       }
+                       val resolvedAiCompletionEnabled = if (raw.contains("\"aiCompletionEnabled\"")) {
+                           parsed.aiCompletionEnabled
+          +            } else {
+          +                false
+          +            }
+          +            val resolvedSentenceMemoryEnabled = if (raw.contains("\"sentenceMemoryEnabled\"")) {
+          +                parsed.sentenceMemoryEnabled
+          +            } else {
+          +                true
+          +            }
+          +            val resolvedEnterSwipeTogglePinyinEnabled = if (raw.contains("\"enterSwipeTogglePinyinEnabled\"")) {
+          +                parsed.enterSwipeTogglePinyinEnabled
+                       } else {
+                           false
+                       }
+          @@ -556,6 +566,56 @@
                            offlineConfig = safeOfflineConfig,
                            pendingOfflineRestore = safePendingOfflineRestore,
                            themePreference = parsed.themePreference ?: ThemePreference.SYSTEM,
@@ -109,6 +126,15 @@ jobs:
                            appLanguage = resolvedAppLanguage,
                            flypyEnabled = resolvedFlypyEnabled,
                            flypyCommaPeriodQuickSelect = resolvedCommaPeriodQuickSelect,
+          @@ -625,6 +685,8 @@
+                           keycapBadgeMode = parsed.keycapBadgeMode ?: KeycapBadgeMode.SWIPE_UP,
+                           predictionEnabled = resolvedPredictionEnabled,
+                           aiCompletionEnabled = resolvedAiCompletionEnabled,
+          +                sentenceMemoryEnabled = resolvedSentenceMemoryEnabled,
+          +                enterSwipeTogglePinyinEnabled = resolvedEnterSwipeTogglePinyinEnabled,
+                           manualIncognitoMode = resolvedManualIncognitoMode,
+                           inputStatsEnabled = resolvedInputStatsEnabled,
+                           onboardingCompleted = if (raw.contains("\"onboardingCompleted\"")) {
           diff --git a/app/src/main/java/com/typefree/ime/data/Models.kt b/app/src/main/java/com/typefree/ime/data/Models.kt
           --- a/app/src/main/java/com/typefree/ime/data/Models.kt
           +++ b/app/src/main/java/com/typefree/ime/data/Models.kt
@@ -129,6 +155,15 @@ jobs:
                val appLanguage: String = "system", // "system" | "en" | "zh-CN" | "zh-TW"
                val appAwareToneEnabled: Boolean = true,
                val selectedManualStyleId: String = "auto", // "auto" 表示开启应用感知自动匹配，否则固定某风格
+          @@ -1039,6 +1049,8 @@
+               val keycapBadgeMode: KeycapBadgeMode = KeycapBadgeMode.SWIPE_UP,
+               val predictionEnabled: Boolean = true,
+               val aiCompletionEnabled: Boolean = false,
+          +    val sentenceMemoryEnabled: Boolean = true,
+          +    val enterSwipeTogglePinyinEnabled: Boolean = false,
+               val manualIncognitoMode: Boolean = false, // 手动无痕模式开关（开启后强制阻断个人词库/预测/剪贴板/历史音频）
+               val inputStatsEnabled: Boolean = true, // 端侧纯数字表达统计开关（仅按日累计纯数字，0正文；无痕/密码框自动跳过）
+               val onboardingCompleted: Boolean = false, // 首次安装 4 步引导完成标记（老版本升级自动置 true）
           diff --git a/app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt b/app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt
           --- a/app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt
           +++ b/app/src/main/java/com/typefree/ime/ime/BuiltInQwertyKeyboard.kt
@@ -149,7 +184,18 @@ jobs:
 
            object BuiltInQwertyHelper {
                /**
-          @@ -1274,9 +1275,9 @@
+          @@ -351,7 +352,9 @@
+               externalNineGridOverride: Boolean? = null,
+               spaceLeftSymbol: String? = null,
+               spaceRightSymbol: String? = null,
+          -    nineGridSideSymbols: List<String> = NineGridErgonomicsPolicy.NINE_GRID_SIDE_SYMBOLS
+          +    nineGridSideSymbols: List<String> = NineGridErgonomicsPolicy.NINE_GRID_SIDE_SYMBOLS,
+          +    enterSwipeTogglePinyinEnabled: Boolean = false,
+          +    onEnterSwipeTogglePinyin: () -> Unit = {}
+           ) {
+               val palette = LocalTypeFreeKeyboardPalette.current
+               val metrics = LocalKeyboardMetrics.current
+          @@ -1274,9 +1277,9 @@
                                    isPrimaryAction && enterPressed -> palette.primaryMicSolid.copy(alpha = 0.86f)
                                    isPrimaryAction -> palette.primaryMicSolid
                                    enterPressed -> palette.keyBorder
@@ -162,7 +208,34 @@ jobs:
 
                                Box(
                                    modifier = Modifier
-          @@ -1377,9 +1378,30 @@
+          @@ -1287,6 +1290,26 @@
+                                           indication = null,
+                                           onClick = onEnterOrNewline
+                                       )
+          +                            .pointerInput(enterSwipeTogglePinyinEnabled) {
+          +                                if (!enterSwipeTogglePinyinEnabled) return@pointerInput
+          +                                awaitEachGesture {
+          +                                    val down = awaitFirstDown(requireUnconsumed = false)
+          +                                    val startY = down.position.y
+          +                                    val startX = down.position.x
+          +                                    while (true) {
+          +                                        val event = awaitPointerEvent()
+          +                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+          +                                        if (!change.pressed) break
+          +                                        val dy = change.position.y - startY
+          +                                        val dx = change.position.x - startX
+          +                                        if (dy <= -36.dp.toPx() && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+          +                                            change.consume()
+          +                                            onEnterSwipeTogglePinyin()
+          +                                            break
+          +                                        }
+          +                                    }
+          +                                }
+          +                            }
+                                       .padding(horizontal = KEY_CELL_HPAD, vertical = rowVPad)
+                               ) {
+                                   TactileKeycapSurface(
+          @@ -1377,9 +1400,30 @@
                modifier: Modifier = Modifier,
                content: @Composable BoxScope.() -> Unit
            ) {
@@ -193,7 +266,7 @@ jobs:
 
                Box(
                    modifier = modifier
-          @@ -1388,23 +1410,37 @@
+          @@ -1388,23 +1432,37 @@
                            translationY = if (isPressed) pressTranslatePx else 0f
                        }
                        .clip(shape)
@@ -236,7 +309,7 @@ jobs:
                }
            }
 
-          @@ -1992,13 +2028,13 @@
+          @@ -1992,13 +2050,13 @@
                    TactileKeycapSurface(
                        isPressed = isPressed,
                        cornerRadius = FUNC_KEY_CORNER,
@@ -305,6 +378,17 @@ jobs:
                    installSoftInputWindowInsetsBridge()
                    window?.window?.decorView?.let { decor ->
                        decor.requestApplyInsets()
+          diff --git a/app/src/main/java/com/typefree/ime/ime/ImeUiAction.kt b/app/src/main/java/com/typefree/ime/ime/ImeUiAction.kt
+          --- a/app/src/main/java/com/typefree/ime/ime/ImeUiAction.kt
+          +++ b/app/src/main/java/com/typefree/ime/ime/ImeUiAction.kt
+          @@ -76,6 +76,7 @@
+               data object ToggleToolPanelScheme : ImeUiAction
+               data object ToggleToolPanelDoublePinyinSub : ImeUiAction
+               data class SelectInputScheme(val scheme: InputScheme) : ImeUiAction
+          +    data object EnterSwipeTogglePinyin : ImeUiAction
+               data class SelectDoublePinyinLayout(val layout: DoublePinyinLayout) : ImeUiAction
+               data class SelectKeyboardHeightLevel(val level: Int) : ImeUiAction
+               data class SelectKeyboardHeightMode(val mode: KeyboardHeightMode) : ImeUiAction
           diff --git a/app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt b/app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt
           --- a/app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt
           +++ b/app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt
@@ -363,7 +447,16 @@ jobs:
                    )
 
                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-          @@ -629,7 +664,6 @@
+          @@ -472,6 +507,8 @@
+                                                   onSwipeUpBackspaceClear = { onAction(ImeUiAction.ClearInputBox) },
+                                                   onEditorShortcutAction = onEditorShortcutAction,
+                                                   onEnterOrNewline = onEnterOrNewline,
+          +                                        enterSwipeTogglePinyinEnabled = settings.enterSwipeTogglePinyinEnabled,
+          +                                        onEnterSwipeTogglePinyin = { onAction(ImeUiAction.EnterSwipeTogglePinyin) },
+                                                   onSwitchToVoice = { onSelectTabMode(KeyboardTabMode.VOICE) },
+                                                   onSwitchSystemIme = onSwitchKeyboard,
+                                                   onHideKeyboard = onHideKeyboard,
+          @@ -629,7 +666,6 @@
                            modifier = Modifier
                                .fillMaxWidth()
                                .height(metrics.liftHeight)
@@ -384,6 +477,33 @@ jobs:
                        appLanguage = settings.appLanguage
                    ) {
                        val palette = LocalTypeFreeKeyboardPalette.current
+          @@ -1243,6 +1246,7 @@
+                       ImeUiAction.Backspace -> typingController.deleteBackward()
+                       is ImeUiAction.BackspaceRepeat -> typingController.deleteBackward(repeatTick = action.repeatTick)
+                       ImeUiAction.EnterOrNewline -> performEnterOrNewline()
+          +            ImeUiAction.EnterSwipeTogglePinyin -> toggleWubiPinyinByEnterSwipe()
+                       ImeUiAction.HideKeyboard -> hideKeyboardSelf()
+                       ImeUiAction.SwitchKeyboard -> switchKeyboard()
+                       ImeUiAction.ShowImePicker -> showImePicker()
+          @@ -2705,6 +2709,18 @@
+               private fun selectDoublePinyinLayoutFromToolPanel(layout: DoublePinyinLayout) {
+                   performKeyFeedback(strong = false)
+                   applySchemeSelectionFromIme(InputScheme.RIME_DOUBLE_PINYIN_FLYPY, layout)
+          +    }
+          +
+          +    private fun toggleWubiPinyinByEnterSwipe() {
+          +        val settingsSnap = repository.settings.value
+          +        if (!settingsSnap.enterSwipeTogglePinyinEnabled) return
+          +        val next = when (settingsSnap.inputScheme) {
+          +            InputScheme.RIME_CUSTOM -> InputScheme.RIME_PINYIN
+          +            InputScheme.RIME_PINYIN -> InputScheme.RIME_CUSTOM
+          +            else -> return
+          +        }
+          +        performKeyFeedback(strong = false)
+          +        applySchemeSelectionFromIme(next, settingsSnap.doublePinyinLayout)
+               }
+
+               private fun applySchemeSelectionFromIme(scheme: InputScheme, dpLayout: DoublePinyinLayout) {
           diff --git a/app/src/main/java/com/typefree/ime/ime/TypingController.kt b/app/src/main/java/com/typefree/ime/ime/TypingController.kt
           --- a/app/src/main/java/com/typefree/ime/ime/TypingController.kt
           +++ b/app/src/main/java/com/typefree/ime/ime/TypingController.kt
@@ -438,7 +558,7 @@ jobs:
           +        val text = enh.coordinator.lastCommittedPreview.trim()
           +        if (text.isEmpty()) return false
           +        predictionCoordinator.onWordCommitted(committedText = text, isComposing = false)
-          +        sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))
+          +        if (safeSettings().sentenceMemoryEnabled) sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))
           +        return true
                }
 
@@ -465,7 +585,7 @@ jobs:
                                    committedText = result.text,
                                    isComposing = stillComposing
                                )
-          +                    sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))
+          +                    if (safeSettings().sentenceMemoryEnabled) sentenceMemory.recordFromContext(host.readSurroundingBeforeCursor(48))
                                if (!stillComposing) {
                                    refreshPostCommitEmojiSuggestions(result.text)
                                    refreshPassiveMathSuggestion()
@@ -705,16 +825,18 @@ jobs:
            ) {
 
                @Volatile
-          @@ -133,6 +134,14 @@
+          @@ -133,6 +134,16 @@
                    val merged = ArrayList<FlypyCandidate>(limit)
                    val seen = HashSet<String>(limit * 2)
                    seen.add(cleanPrev) // Exclude self-repetition
           +
           +        // 历史整句续写优先：上屏「桃」后直接给出「花水母天窗有多深」
-          +        for (suffix in sentenceMemory.suffixesFor(cleanPrev, limit = 2)) {
-          +            if (seen.add(suffix)) {
-          +                merged.add(FlypyCandidate(text = suffix))
-          +                if (merged.size >= limit) return merged
+          +        if (settingsProvider().sentenceMemoryEnabled) {
+          +            for (suffix in sentenceMemory.suffixesFor(cleanPrev, limit = 2)) {
+          +                if (seen.add(suffix)) {
+          +                    merged.add(FlypyCandidate(text = suffix))
+          +                    if (merged.size >= limit) return merged
+          +                }
           +            }
           +        }
 
@@ -1110,6 +1232,55 @@ jobs:
                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
                            // Row 2: 记忆上一次键盘模式
+          diff --git a/app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt b/app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt
+          --- a/app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt
+          +++ b/app/src/main/java/com/typefree/ime/ui/screens/KeyboardStudioScreen.kt
+          @@ -3224,6 +3224,22 @@
+                       schemaId = activeSchemaId
+                   )
+
+          +        // 回车键上滑切换全拼（五笔 ↔ 全拼）
+          +        MochiGroupedCard {
+          +            PreferenceSwitchRow(
+          +                title = tr("回车键上滑切换全拼", "Swipe up Enter to toggle Pinyin", "Enter 上滑切換全拼"),
+          +                subtitle = tr(
+          +                    "开启后，在回车键上滑可在五笔与全拼输入之间快速切换",
+          +                    "When on, swiping up on Enter switches between Wubi and full Pinyin",
+          +                    "開啟後，在 Enter 鍵上滑可在五筆與全拼輸入之間快速切換"
+          +                ),
+          +                checked = settings.enterSwipeTogglePinyinEnabled,
+          +                onCheckedChange = { enabled ->
+          +                    repository.updateSettings { it.copy(enterSwipeTogglePinyinEnabled = enabled) }
+          +                }
+          +            )
+          +        }
+          +
+                   // 区块 2：常用语与 / 快捷码
+                   LocalizedSlashSnippetsManagementSection(
+                       repository = repository,
+          @@ -3507,6 +3523,22 @@
+                   verticalArrangement = Arrangement.spacedBy(12.dp)
+               ) {
+                   // 卡片 1：紧凑合并卡（Rime 引擎就绪态 + 端侧输入资产三栏）
+          +        // 句子续写记忆开关
+          +        MochiGroupedCard {
+          +            PreferenceSwitchRow(
+          +                title = tr("句子续写记忆", "Sentence Continuation Memory", "句子續寫記憶"),
+          +                subtitle = tr(
+          +                    "记住打过的一整句话，之后打开头字上屏会在联想条补出后半句",
+          +                    "Remembers full sentences you typed; committing the first word suggests the rest",
+          +                    "記住打過的一整句話，之後打開頭字上屏會在聯想條補出後半句"
+          +                ),
+          +                checked = settings.sentenceMemoryEnabled,
+          +                onCheckedChange = { enabled ->
+          +                    repository.updateSettings { it.copy(sentenceMemoryEnabled = enabled) }
+          +                }
+          +            )
+          +        }
+          +
+                   MochiGroupedCard {
+                       val statusText = when (val st = effectiveLexiconState) {
+                           is RimeDeploymentState.Idle -> tr("Rime 引擎待部署", "Rime Engine: Idle", "Rime 引擎待部署")
           diff --git a/app/src/main/java/com/typefree/ime/ui/theme/Theme.kt b/app/src/main/java/com/typefree/ime/ui/theme/Theme.kt
           --- a/app/src/main/java/com/typefree/ime/ui/theme/Theme.kt
           +++ b/app/src/main/java/com/typefree/ime/ui/theme/Theme.kt
@@ -1625,8 +1796,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=146/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi1/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=147/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi2/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1642,6 +1813,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi1
+          name: TypeFree-4.1.0-wubi2
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
