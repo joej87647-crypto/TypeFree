@@ -63,7 +63,28 @@ jobs:
           diff --git a/app/src/main/java/com/typefree/ime/bubble/TypeFreeAccessibilityService.kt b/app/src/main/java/com/typefree/ime/bubble/TypeFreeAccessibilityService.kt
           --- a/app/src/main/java/com/typefree/ime/bubble/TypeFreeAccessibilityService.kt
           +++ b/app/src/main/java/com/typefree/ime/bubble/TypeFreeAccessibilityService.kt
-          @@ -360,6 +360,52 @@
+          @@ -1,6 +1,7 @@
+           package com.typefree.ime.bubble
+
+           import android.accessibilityservice.AccessibilityService
+          +import android.graphics.Bitmap
+           import android.accessibilityservice.AccessibilityServiceInfo
+           import android.content.ClipData
+           import android.content.ClipboardManager
+          @@ -14,6 +15,12 @@
+           import android.os.SystemClock
+           import android.text.InputType
+           import android.view.WindowManager
+          +import android.view.Display
+          +import com.google.mlkit.vision.common.InputImage
+          +import com.google.mlkit.vision.text.TextRecognition
+          +import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+          +import kotlinx.coroutines.Dispatchers
+          +import kotlinx.coroutines.withContext
+           import android.view.accessibility.AccessibilityEvent
+           import android.view.accessibility.AccessibilityNodeInfo
+           import android.view.accessibility.AccessibilityWindowInfo
+          @@ -360,6 +367,199 @@
                        }
                    }
                    return fallbackCtx
@@ -71,18 +92,42 @@ jobs:
           +
           +    /**
           +     * Chat Copilot: on-demand read of the currently visible target-app conversation.
-          +     * Collects only visible, non-editable, non-password node text from the active app window.
-          +     * Never reads the keyboard's own window. The caller decides whether to redact/send it.
+          +     * Collects non-editable, non-password node text from every non-self application window
+          +     * whose bounds intersect the screen, ordered by on-screen position.
+          +     * Never reads the keyboard's own window (nor its editable input field).
+          +     * The caller decides whether to redact/send it.
           +     */
           +    fun readVisibleConversationText(maxChars: Int = 3600): String {
-          +        val ctx = resolveCandidateAppWindowContext(allowMultiWindowScan = true) ?: return ""
           +        val entries = ArrayList<Triple<Int, Int, String>>()
           +        val seen = HashSet<String>()
           +        var visited = 0
+          +        var rootCount = 0
+          +        var textNodeCount = 0
+          +        val display = resolveDisplaySizePx()
+          +        val screenWidth = display.first
+          +        val screenHeight = display.second
+          +
+          +        fun addRoot(root: AccessibilityNodeInfo?, roots: LinkedHashMap<Int, AccessibilityNodeInfo>) {
+          +            if (root == null || isSelfOrImeRoot(root)) return
+          +            if (rootCount + roots.size >= 6) return
+          +            roots.putIfAbsent(root.windowId, root)
+          +        }
+          +
+          +        val roots = LinkedHashMap<Int, AccessibilityNodeInfo>()
+          +        addRoot(runCatching { rootInActiveWindow }.getOrNull(), roots)
+          +        runCatching { windows }.getOrNull().orEmpty()
+          +            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+          +            .sortedWith(
+          +                compareByDescending<AccessibilityWindowInfo> { it.isActive }
+          +                    .thenByDescending { it.layer }
+          +            )
+          +            .forEach { win ->
+          +                addRoot(runCatching { win.root }.getOrNull(), roots)
+          +            }
+          +
           +        fun walk(node: AccessibilityNodeInfo, depth: Int) {
-          +            if (depth > 48 || visited >= 700 || entries.size >= 220) return
+          +            if (depth > 60 || visited >= 1600 || entries.size >= 320) return
           +            visited += 1
-          +            if (!node.isVisibleToUser) return
           +            if (node.isPassword) return
           +            val editable = node.isEditable
           +            if (!editable) {
@@ -93,11 +138,15 @@ jobs:
           +                if (label.isNotEmpty() && label.length <= 1600) {
           +                    val bounds = Rect()
           +                    node.getBoundsInScreen(bounds)
-          +                    if (bounds.width() > 0 && bounds.height() > 0) {
+          +                    val intersectsScreen = bounds.width() > 0 && bounds.height() > 0 &&
+          +                        bounds.right > 0 && bounds.bottom > 0 &&
+          +                        bounds.left < screenWidth && bounds.top < screenHeight
+          +                    if (intersectsScreen) {
           +                        val normalized = label.replace(Regex("\\s+"), " ").trim()
-          +                        val key = "${bounds.top}:${normalized}"
+          +                        val key = "${bounds.top}:${bounds.left}:${normalized}"
           +                        if (normalized.isNotEmpty() && seen.add(key)) {
           +                            entries.add(Triple(bounds.top, bounds.left, normalized))
+          +                            textNodeCount += 1
           +                        }
           +                    }
           +                }
@@ -106,13 +155,132 @@ jobs:
           +            for (i in 0 until childCount) {
           +                val child = node.getChild(i) ?: continue
           +                walk(child, depth + 1)
+          +                if (entries.size >= 320) return
           +            }
           +        }
-          +        walk(ctx.root, 0)
-          +        if (entries.isEmpty()) return ""
+          +
+          +        for (root in roots.values) {
+          +            rootCount += 1
+          +            walk(root, 0)
+          +            if (entries.size >= 320) break
+          +        }
+          +        if (entries.isEmpty()) {
+          +            android.util.Log.d(
+          +                "TypeFreeChatCopilot",
+          +                "empty: appRoots=${roots.size} visited=$visited textNodes=$textNodeCount"
+          +            )
+          +            return ""
+          +        }
           +        entries.sortWith(compareBy<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
           +        val joined = entries.joinToString("\n") { it.third }
+          +        android.util.Log.d(
+          +            "TypeFreeChatCopilot",
+          +            "read: appRoots=${roots.size} visited=$visited entries=${entries.size} chars=${joined.length}"
+          +        )
           +        return if (joined.length <= maxChars) joined else joined.takeLast(maxChars)
+          +    }
+          +
+          +    /**
+          +     * Fallback for apps that do not expose conversation text through accessibility nodes:
+          +     * capture the visible screen through the accessibility service, crop above the keyboard,
+          +     * and run on-device Chinese OCR with the bundled ML Kit model.
+          +     */
+          +    private suspend fun captureAccessibilityScreenshot(): Bitmap? {
+          +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+          +        return withContext(Dispatchers.Main.immediate) {
+          +            withTimeoutOrNull(2500L) {
+          +                suspendCancellableCoroutine<Bitmap?> { cont ->
+          +                    try {
+          +                        takeScreenshot(
+          +                            Display.DEFAULT_DISPLAY,
+          +                            mainExecutor,
+          +                            object : AccessibilityService.TakeScreenshotCallback {
+          +                                override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
+          +                                    var bitmap: Bitmap? = null
+          +                                    try {
+          +                                        val buffer = screenshot.hardwareBuffer
+          +                                        bitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+          +                                            ?.copy(Bitmap.Config.ARGB_8888, false)
+          +                                        buffer.close()
+          +                                    } catch (_: Throwable) {
+          +                                        bitmap = null
+          +                                    }
+          +                                    if (cont.isActive) {
+          +                                        cont.resume(bitmap)
+          +                                    } else {
+          +                                        runCatching { bitmap?.recycle() }
+          +                                    }
+          +                                }
+          +
+          +                                override fun onFailure(errorCode: Int) {
+          +                                    if (cont.isActive) cont.resume(null)
+          +                                }
+          +                            }
+          +                        )
+          +                    } catch (_: Throwable) {
+          +                        if (cont.isActive) cont.resume(null)
+          +                    }
+          +                }
+          +            }
+          +        }
+          +    }
+          +
+          +    suspend fun readVisibleConversationViaOcr(maxChars: Int = 3600): String {
+          +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
+          +        val full = captureAccessibilityScreenshot() ?: return ""
+          +        val imeTop = detectVisibleImeTopPx()
+          +        val cropHeight = if (imeTop in 1 until full.height) {
+          +            imeTop
+          +        } else {
+          +            (full.height * 0.55f).toInt().coerceIn(1, full.height)
+          +        }
+          +        val cropped: Bitmap
+          +        try {
+          +            cropped = if (cropHeight >= full.height) {
+          +                full
+          +            } else {
+          +                Bitmap.createBitmap(full, 0, 0, full.width, cropHeight).also { full.recycle() }
+          +            }
+          +        } catch (_: Throwable) {
+          +            runCatching { full.recycle() }
+          +            return ""
+          +        }
+          +
+          +        val recognized = withContext(Dispatchers.Main.immediate) {
+          +            val recognizer = try {
+          +                TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+          +            } catch (_: Throwable) {
+          +                runCatching { cropped.recycle() }
+          +                return@withContext ""
+          +            }
+          +            val image = try {
+          +                InputImage.fromBitmap(cropped, 0)
+          +            } catch (_: Throwable) {
+          +                runCatching { recognizer.close() }
+          +                runCatching { cropped.recycle() }
+          +                return@withContext ""
+          +            }
+          +            suspendCancellableCoroutine<String> { cont ->
+          +                try {
+          +                    recognizer.process(image)
+          +                        .addOnSuccessListener { result ->
+          +                            runCatching { recognizer.close() }
+          +                            runCatching { cropped.recycle() }
+          +                            if (cont.isActive) cont.resume(result.text)
+          +                        }
+          +                        .addOnFailureListener {
+          +                            runCatching { recognizer.close() }
+          +                            runCatching { cropped.recycle() }
+          +                            if (cont.isActive) cont.resume("")
+          +                        }
+          +                } catch (_: Throwable) {
+          +                    runCatching { recognizer.close() }
+          +                    runCatching { cropped.recycle() }
+          +                    if (cont.isActive) cont.resume("")
+          +                }
+          +            }
+          +        }
+          +        return recognized.trim().let { if (it.length <= maxChars) it else it.takeLast(maxChars) }
                }
 
                private val editableScanNodeAccess = object : EditableScanNodeAccess<AccessibilityNodeInfo> {
@@ -847,7 +1015,7 @@ jobs:
 
                fun openAskAiCardPanel() {
                    host.performKeyFeedback(strong = false)
-          @@ -1902,6 +1906,232 @@
+          @@ -1902,6 +1906,260 @@
                            }
                        )
                    }
@@ -904,45 +1072,12 @@ jobs:
           +            return
           +        }
           +
-          +        val rawContext = runCatching { a11y.readVisibleConversationText(3600) }.getOrDefault("")
-          +        if (rawContext.isBlank()) {
-          +            showError(
-          +                AppStrings.pick(
-          +                    settingsSnap.appLanguage,
-          +                    "没有读到聊天内容。请先打开聊天窗口并保持屏幕可见，再点一次军师。",
-          +                    "No chat text found. Open the chat window and keep it visible, then tap Copilot again.",
-          +                    "沒有讀到聊天內容。請先開啟聊天視窗並保持螢幕可見，再點一次軍師。"
-          +                )
-          +            )
-          +            return
-          +        }
-          +
-          +        val redaction = LocalPiiRedactor.redactText(rawContext)
-          +        val redactedContext = redaction.redactedText.trim()
-          +        if (redactedContext.isBlank()) {
-          +            showError(
-          +                AppStrings.pick(
-          +                    settingsSnap.appLanguage,
-          +                    "聊天内容脱敏后为空，请重试。",
-          +                    "The chat text was empty after redaction. Please retry.",
-          +                    "聊天內容脫敏後為空，請重試。"
-          +                )
-          +            )
-          +            return
-          +        }
-          +
           +        val editorDraft = if (stateSnap.isIncognitoMode) {
           +            ""
           +        } else {
           +            host.readFullEditorTextSafely().trim().take(400)
           +        }
           +        val targetAppName = stateSnap.targetAppName
-          +        val prompts = ChatStrategistSupport.buildPrompts(
-          +            chatContext = redactedContext,
-          +            targetAppName = targetAppName,
-          +            userDraft = editorDraft,
-          +            isChineseLocale = AppStrings.isChinese(settingsSnap.appLanguage)
-          +        )
           +
           +        chatStrategistJob?.cancel()
           +        host.stateFlow.update {
@@ -953,7 +1088,7 @@ jobs:
           +                isChatStrategistLoading = true,
           +                chatStrategistDrafts = emptyList(),
           +                chatStrategistError = null,
-          +                chatStrategistContextChars = redactedContext.length,
+          +                chatStrategistContextChars = 0,
           +                isClipboardOpen = false,
           +                isExpressionPanelOpen = false,
           +                isToolPanelOpen = false,
@@ -963,6 +1098,67 @@ jobs:
           +
           +        chatStrategistJob = host.scope.launch {
           +            val settings = host.repository.settings.value
+          +            val noTextMessage = AppStrings.pick(
+          +                settings.appLanguage,
+          +                "没有读到聊天内容。请先打开聊天窗口并保持屏幕可见，再点一次军师。",
+          +                "No chat text found. Open the chat window and keep it visible, then tap Copilot again.",
+          +                "沒有讀到聊天內容。請先開啟聊天視窗並保持螢幕可見，再點一次軍師。"
+          +            )
+          +
+          +            val rawFromNodes = withContext(Dispatchers.Main.immediate) {
+          +                runCatching { a11y.readVisibleConversationText(3600) }.getOrDefault("")
+          +            }.trim()
+          +            val ocrText = if (rawFromNodes.length < 80) {
+          +                withContext(Dispatchers.Main.immediate) {
+          +                    try {
+          +                        a11y.readVisibleConversationViaOcr(3600)
+          +                    } catch (e: CancellationException) {
+          +                        throw e
+          +                    } catch (_: Throwable) {
+          +                        ""
+          +                    }
+          +                }.trim()
+          +            } else {
+          +                ""
+          +            }
+          +            val rawContext = if (ocrText.length > rawFromNodes.length) ocrText else rawFromNodes
+          +            if (rawContext.isBlank()) {
+          +                host.stateFlow.update {
+          +                    it.copy(
+          +                        isChatStrategistLoading = false,
+          +                        chatStrategistDrafts = emptyList(),
+          +                        chatStrategistError = noTextMessage
+          +                    )
+          +                }
+          +                return@launch
+          +            }
+          +
+          +            val redaction = LocalPiiRedactor.redactText(rawContext)
+          +            val redactedContext = redaction.redactedText.trim()
+          +            if (redactedContext.isBlank()) {
+          +                host.stateFlow.update {
+          +                    it.copy(
+          +                        isChatStrategistLoading = false,
+          +                        chatStrategistDrafts = emptyList(),
+          +                        chatStrategistError = AppStrings.pick(
+          +                            settings.appLanguage,
+          +                            "聊天内容脱敏后为空，请重试。",
+          +                            "The chat text was empty after redaction. Please retry.",
+          +                            "聊天內容脫敏後為空，請重試。"
+          +                        )
+          +                    )
+          +                }
+          +                return@launch
+          +            }
+          +
+          +            host.stateFlow.update { it.copy(chatStrategistContextChars = redactedContext.length) }
+          +
+          +            val prompts = ChatStrategistSupport.buildPrompts(
+          +                chatContext = redactedContext,
+          +                targetAppName = targetAppName,
+          +                userDraft = editorDraft,
+          +                isChineseLocale = AppStrings.isChinese(settings.appLanguage)
+          +            )
           +            val result = host.aiEngine.runAskAiCardQuery(
           +                settings = settings,
           +                query = "聊天军师",
@@ -1287,7 +1483,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi7"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi8"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -2581,6 +2777,18 @@ jobs:
                val config = LocalConfiguration.current
                val sysLocale = config.locales.let { list ->
                    if (!list.isEmpty) list[0] else null
+          diff --git a/app/src/main/res/xml/accessibility_service_config.xml b/app/src/main/res/xml/accessibility_service_config.xml
+          --- a/app/src/main/res/xml/accessibility_service_config.xml
+          +++ b/app/src/main/res/xml/accessibility_service_config.xml
+          @@ -2,7 +2,7 @@
+           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+               android:accessibilityEventTypes="typeViewFocused|typeViewClicked|typeViewTextSelectionChanged|typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
+               android:accessibilityFeedbackType="feedbackGeneric"
+          -    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
+          +    android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor|flagIncludeNotImportantViews"
+               android:canRetrieveWindowContent="true"
+               android:canTakeScreenshot="true"
+               android:description="@string/accessibility_service_description"
           diff --git a/core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt b/core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt
           --- a/core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt
           +++ b/core/src/main/kotlin/com/typefree/core/ime/coordinator/TypeFreeKeyCoordinator.kt
@@ -2816,8 +3024,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=152/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi7/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=153/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi8/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -2874,6 +3082,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi7
+          name: TypeFree-4.1.0-wubi8
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
