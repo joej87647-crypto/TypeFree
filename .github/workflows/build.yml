@@ -36,6 +36,17 @@ jobs:
       - name: Apply wubi30 custom patches to v4.1.0
         run: |
           cat > /tmp/port.diff <<'PORT_PATCH'
+          diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+          --- a/app/build.gradle.kts
+          +++ b/app/build.gradle.kts
+          @@ -72,6 +72,7 @@
+                           storePassword = releaseStorePassword
+                           keyAlias = releaseKeyAlias
+                           keyPassword = releaseKeyPassword
+          +                storeType = "PKCS12"
+                       }
+                   }
+               }
           diff --git a/app/src/main/java/com/typefree/ime/MainActivity.kt b/app/src/main/java/com/typefree/ime/MainActivity.kt
           --- a/app/src/main/java/com/typefree/ime/MainActivity.kt
           +++ b/app/src/main/java/com/typefree/ime/MainActivity.kt
@@ -857,7 +868,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi4"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi5"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -881,7 +892,7 @@ jobs:
           +
           +        // 历史整句续写优先：上屏「桃」后直接给出「花水母天窗有多深」
           +        if (settingsProvider().sentenceMemoryEnabled) {
-          +            for (suffix in sentenceMemory.suffixesFor(cleanPrev, limit = 2)) {
+          +            for (suffix in sentenceMemory.suffixesFor(cleanPrev, limit = 1)) {
           +                if (seen.add(suffix)) {
           +                    merged.add(FlypyCandidate(text = suffix))
           +                    if (merged.size >= limit) return merged
@@ -922,7 +933,7 @@ jobs:
           +    }
           +
           +    @Synchronized
-          +    fun suffixesFor(prevWord: String, limit: Int = 2): List<String> {
+          +    fun suffixesFor(prevWord: String, limit: Int = 1): List<String> {
           +        val head = prevWord.trim()
           +        if (head.isEmpty() || limit <= 0) return emptyList()
           +        val out = LinkedHashSet<String>()
@@ -1850,14 +1861,28 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=149/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi4/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=150/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi5/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
 
       - name: Fetch sherpa-onnx and llama.cpp
         run: bash scripts/fetch_offline_deps.sh
+
+      - name: Configure fixed release signing
+        env:
+          TYPEFREE_KEYSTORE_B64: 'MIIKcAIBAzCCCiYGCSqGSIb3DQEHAaCCChcEggoTMIIKDzCCBFoGCSqGSIb3DQEHBqCCBEswggRHAgEAMIIEQAYJKoZIhvcNAQcBMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBAVrVectXGVMJVJNxkaMJ2pAgJOIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQk0HIzatUyK5cBLYN1RNNwYCCA9B2WhVSfjwU0cfLizJllNfdAwu+88gpSrX688R5hxLBHpUj3f1GjYbXI7GR9XC8ASI6LtgHawXvMKPyrR6J5j8pAkONeywGNU//kDvw7nTA6RUTaJ4ZhkLTPNlI3p+LusMMk74vcqa9i6NG5emYJ9pWp4Zi9LWAS5ZCLPYhwNsfuLaTwsUzvwelHZ0EopvRj/lM687IekJlE4v8uvP/etlqbq8BmZMvMDUqa8GbOhNRLRzu18CbsoEmRdqdP2bPLS3h2//WC7r8QqMDJORDflX8FwYER0NUSyio+olYbczmWycKNdCutvf+6HE111iXT4kwKK5gHfOCjylkWwNFj4StngIm9fHbt0Ms6MfwfvbN/QPPohSN59Pv7KMyOKQXzryHTcGiXGEeL7cNUSPIzfO85ZwaO4UmGYRQ9lKRMvpby2HC0nJuefUrJU6m3pl3Uoa5IaIBkVbQkooygWsTcD2hMafvt3FliJMUbGMlzy+FfAGTygmFzijAgfbptnZEEomjWO+KRAQ+HiV5AApkCn+waVZP95sgjgLJ+3NZf8aN6zVZpHiEjc/xrmn0vVxo/xYZCcl+rs78HUNFZHF9loSmMwOv9f0K8uMAOqsw2rjZQWRtQIgNVvckU36zNy91sEnbEEwvTCptBl1lGuRAIFVF84oiFDTmy4pqhjF0OrXR/b3fRpDVGU37fDAT0EcdD3nicw4j/TPLtqU6fWtt+CZ5kVTHVAaAb+02fK00CHCfdvAtwZbGXvOFDuw9LJ2FRPxMN1mbP0veaFoK9rxg33XL6/dovO3eXaWPWI1vR96W/c2I2PUV3cB62cDSj4pCDhodqe12Lac6E8jnZDv+DoGWkp3DEdgsh7oPrrC7mPZE9WnbYsfceT2UqjtiwBlLBRx+uU+qWbUqCtRTKPwHr6nm5ycJgJ8vs3dNUKx3KKNwKzWXUddPChUCUEBKjtFSmwcGutT4JfwtqBVdCPt8GXsLguMonfvZIqm5IWrsLSNt3WTbrO9DpDcYtiGQ6sPFUN9dQOP1GfHAr5nNePn2YGnxG9FZ1ASgPKozfgxbMdLKg+UbqVHap06LVQAAoNxFUWRV0q14A5pxpMNAQEnXFybbjZzN40XgniDc6EqAwRn9kvK5FODr9TgKANLN0Zy/nFYwuGIIaf730A0b48f0D1E/6HEwsmo6MzzXy6TzcH0GFEwRBcaI4ObOGtF7MmZWFXuonPcC9OCQoYYFGi9b4RJH+p/lPI/1OsaJmvsmk9uPz75vu8xa00mnEGihqZXDvQ2jm21SrMExA6TngirMqpPlMIIFrQYJKoZIhvcNAQcBoIIFngSCBZowggWWMIIFkgYLKoZIhvcNAQwKAQKgggU5MIIFNTBfBgkqhkiG9w0BBQ0wUjAxBgkqhkiG9w0BBQwwJAQQTX8PFu4BO1dd3W8UfFlwlQICTiAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEG++3tbPye9CBABl5F09F7wEggTQiUoOynzFYw31YctOfMN2FxDNnZYJRr52wNudJfY23mOr6OXHgYhrUExbsJ+tL7MgEgpnn0SBc1+mrqcvVDM2c90XY5fpfXc3nmV5jwEiSEZIWNv3hV6CxhuL98wHB6NHzRr+A2Ne/mUflo2egqUtYf5M/ZoSHfVy53Xr/7185vSB0PGMXyIbS9jPdCdIfc/PzP94qLm82ypGln4MK8S8Dd3iv+kvGvk8Acayx7UUTY3l2HtrzvQCm5/Jb8+dwWCr71dTg+baDbKhihIYWBKdnadkXyCA4IQ6Z/aI+3vOlHE7+Rzy9QmODvUZMSg2MLgoQ9GaW35LzE95ChLsZJJLT1Lq6QmZ3gpVMAD7vmglEM6X2rtzij50x/HgOn6DxPD8NaYWAqeouE5HEimYfd5fRqaxJ9SD7REGw10gKnHHv0LlHoNW7v25/GH9CQT3aoN7fZDvXBbhgiqR+locAYstqTYl8OyRksGeLC0T1PZMaxxTacsDHKq/JHXVfJLSmRg9VLIr+RZhD4PNFpg2HExpTOCKVs/izi1fqJ8cY1tHQTe8jTuzIN8ZYvdl9aXkhtwXxDjNghr3ZtVHQzzMBL1QysrwZole9fgPXac+haeaukfD9yG4Q+3RqFpWiGhCLmAovpqsBA95uRQQklK9UDp+hhyRuU6jRNncv78nOIRB6S0N7+mUzUk7RbFFfWaCdfmCi6wauEwSsK7z+8kVm8EMT7oN/Q/yIptgmh5xEmdN4dmSObQ+g6f9Y0KgHItpcUcs2P+DLXDO4NX27E8XMesXXG4ggGEqPB4kxzpUSHug0uZlvFeceBGUDE9uOwzeuTguNH53KtyLYiE5ygZI/9PNsa3DoeyLuzg+Qtg+l8ncOQ/4od1Z1+leL1ziNJ9tv34YTUN6pQBWNoTfB9q58wNsHUuvXWH4dAHv/InbRO9f11FktKczQRHD2nSi53mjcG7YZUnxdE+5jUWWAX40PDH23C/cYvxU2+MJWHjEuwV7V2B1np/jAPueI8q9WHCfYjrO5qr3FSaowkW0OCibKi/pzVfD+w2ASGbF6XOipD6fIsfO9E7nRHu3xPPj7HkYhG2YNblP1hlSWwwrrhpoNimPktj7iKEJ6KzvCfxgK1UDatexo/BF6j6kmHB8P7KUhqszlvqO4whDcqL9aA0tOtsPVmqzDdT9/JeqD9t9umZDCFZX/pKV2q7Fq52rXqwf9IuOD3ZsVhtbE7SWhIXv6h9DjnqG5EsD4EjxFUhHU7Vn+UY3Ul8oKiZdVIFriYOMHBNQwjepIBm+GQjDBzsU5SA+dGFc1WssVuXzDr1qy3awO1VwTU0OPIR0F/7UEOVrlL2PjiyQOgENi/aogndlSV2EfBN/2FJnAIp6zE1XdrRnE3TQQNryl4IQUrPRt3FdqZzy5n4ztGfTlgeexLWFNqqLLiDrV/R0RvUwQAZoQGJBGPJ4Hk+1Cswmry0XL7ByKSdqWq0oGV4P8X3yUuGhJwYgqv3zFXoobTBB+Z/O1MX+hKuYRASlwRgyF7rb16CE1G8vccQb5TsBY4cbXzViBGm64k5Hukgeuol87fbNIMYkB9c3gVITjAhX13S84cVQskOfQ2rU7giz2l4EZi0hTpUwlLf+AH15vhUO3c2nv9KXTuAxRjAfBgkqhkiG9w0BCRQxEh4QAHQAeQBwAGUAZgByAGUAZTAjBgkqhkiG9w0BCRUxFgQUGQt5jo0Nh4PP5n1FXkhAe01CGxUwQTAxMA0GCWCGSAFlAwQCAQUABCAtNlrF7COU2ADFAl7yRkyR8z828ht/D5qzgvncRLf1mAQIamASV7EkHuICAggA'
+        run: |
+          echo "$TYPEFREE_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/typefree-release.p12"
+          test -s "$RUNNER_TEMP/typefree-release.p12"
+          {
+            echo "TYPEFREE_KEYSTORE_PATH=$RUNNER_TEMP/typefree-release.p12"
+            echo "TYPEFREE_KEYSTORE_PASSWORD=TypeFreeFixedKey2027Qm9xKp2Lw7Z"
+            echo "TYPEFREE_KEY_ALIAS=typefree"
+            echo "TYPEFREE_KEY_PASSWORD=TypeFreeFixedKey2027Qm9xKp2Lw7Z"
+          } >> "$GITHUB_ENV"
+          echo "fixed signing keystore ready ($(wc -c < "$RUNNER_TEMP/typefree-release.p12") bytes)"
 
       - name: Build APK
         run: |
@@ -1867,6 +1892,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi4
+          name: TypeFree-4.1.0-wubi5
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
