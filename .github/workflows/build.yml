@@ -1015,7 +1015,7 @@ jobs:
 
                fun openAskAiCardPanel() {
                    host.performKeyFeedback(strong = false)
-          @@ -1902,6 +1906,260 @@
+          @@ -1902,6 +1906,278 @@
                            }
                        )
                    }
@@ -1153,18 +1153,36 @@ jobs:
           +
           +            host.stateFlow.update { it.copy(chatStrategistContextChars = redactedContext.length) }
           +
+          +            val isChinese = AppStrings.isChinese(settings.appLanguage)
+          +            val routePlan = runCatching {
+          +                host.aiEngine.resolveRoutePlan(task = AiTask.ASK_AI_CARD, settings = settings)
+          +            }.getOrNull()
+          +            val localModelId = (routePlan?.text as? TextRoute.Local)?.modelId
+          +            val localPrompts = if (localModelId != null) {
+          +                val isCompact = localModelId.contains("0_8b", ignoreCase = true) ||
+          +                    localModelId.contains("0.8b", ignoreCase = true)
+          +                ChatStrategistSupport.buildLocalPrompts(
+          +                    chatContext = redactedContext,
+          +                    userDraft = editorDraft,
+          +                    isCompactModel = isCompact,
+          +                    isChineseLocale = isChinese
+          +                )
+          +            } else {
+          +                null
+          +            }
           +            val prompts = ChatStrategistSupport.buildPrompts(
           +                chatContext = redactedContext,
           +                targetAppName = targetAppName,
           +                userDraft = editorDraft,
-          +                isChineseLocale = AppStrings.isChinese(settings.appLanguage)
+          +                isChineseLocale = isChinese
           +            )
           +            val result = host.aiEngine.runAskAiCardQuery(
           +                settings = settings,
           +                query = "聊天军师",
           +                targetAppName = targetAppName,
           +                customPrompts = prompts,
-          +                modeSummaryLabel = "聊天军师"
+          +                modeSummaryLabel = "聊天军师",
+          +                localCustomPrompts = localPrompts
           +            )
           +            result.fold(
           +                onSuccess = { exec ->
@@ -1483,7 +1501,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi8"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi9"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -1491,7 +1509,7 @@ jobs:
           new file mode 100644
           --- /dev/null
           +++ b/app/src/main/java/com/typefree/ime/ime/panels/ChatStrategistPanel.kt
-          @@ -0,0 +1,408 @@
+          @@ -0,0 +1,441 @@
           +package com.typefree.ime.ime.panels
           +
           +import androidx.compose.foundation.background
@@ -1864,6 +1882,39 @@ jobs:
           +        return system to user
           +    }
           +
+          +    /**
+          +     * Length-budgeted prompt for the on-device SLM. The local AskAI input guard
+          +     * allows 500 chars (160 for 0.8B models), so keep the combined system+user
+          +     * prompt inside that budget and trim the chat context from the oldest end.
+          +     */
+          +    fun buildLocalPrompts(
+          +        chatContext: String,
+          +        userDraft: String,
+          +        isCompactModel: Boolean,
+          +        isChineseLocale: Boolean
+          +    ): Pair<String, String> {
+          +        val maxCombinedChars = if (isCompactModel) 160 else 500
+          +        val system = if (isChineseLocale) {
+          +            "你是聊天回复助手。根据聊天记录用同一种语言给出3条简短自然的回复，只输出3行，分别以1. 2. 3.开头，不要解释。"
+          +        } else {
+          +            "Give 3 short replies in the chat's language. Only output lines 1. 2. 3."
+          +        }
+          +        val header = if (isChineseLocale) "聊天记录：\n" else "Chat:\n"
+          +        val draftLabel = if (isChineseLocale) "\n输入框草稿：" else "\nDraft: "
+          +        val footer = if (isChineseLocale) "\n请给出3条回复：" else "\n3 replies:"
+          +        val cleanDraft = if (isCompactModel) "" else userDraft.trim().take(80)
+          +        val draftPart = if (cleanDraft.isNotEmpty()) draftLabel + cleanDraft else ""
+          +        val fixedUser = header + draftPart + footer
+          +        val maxContext = (maxCombinedChars - system.length - 2 - fixedUser.length).coerceAtLeast(0)
+          +        var context = chatContext.trim().takeLast(maxContext)
+          +        var user = header + context + draftPart + footer
+          +        while (context.isNotEmpty() && system.length + 2 + user.length > maxCombinedChars) {
+          +            context = context.drop(1)
+          +            user = header + context + draftPart + footer
+          +        }
+          +        return system to user
+          +    }
+          +
           +    fun parseDrafts(rawOutput: String, limit: Int = 3): List<String> {
           +        val cleaned = rawOutput
           +            .replace("\r\n", "\n")
@@ -2029,22 +2080,24 @@ jobs:
           diff --git a/app/src/main/java/com/typefree/ime/network/AiPipelineEngine.kt b/app/src/main/java/com/typefree/ime/network/AiPipelineEngine.kt
           --- a/app/src/main/java/com/typefree/ime/network/AiPipelineEngine.kt
           +++ b/app/src/main/java/com/typefree/ime/network/AiPipelineEngine.kt
-          @@ -2468,7 +2468,9 @@
+          @@ -2468,7 +2468,10 @@
                    settings: AppSettings,
                    query: String,
                    targetAppName: String = "",
           -        onStreamingTextUpdate: ((String) -> Unit)? = null
           +        onStreamingTextUpdate: ((String) -> Unit)? = null,
           +        customPrompts: Pair<String, String>? = null,
-          +        modeSummaryLabel: String = "问AI"
+          +        modeSummaryLabel: String = "问AI",
+          +        localCustomPrompts: Pair<String, String>? = null
                ): Result<PipelineExecutionResult> = withContext(Dispatchers.IO) {
                    val startMs = System.currentTimeMillis()
                    try {
-          @@ -2476,10 +2478,11 @@
+          @@ -2476,10 +2479,12 @@
                        val planText = plan.text
                        if (planText is TextRoute.Local) {
                            val cleanQ = query.trim()
-          +                val customPromptText = customPrompts?.let { "${it.first}\n\n${it.second}" }
+          +                val localPromptPair = localCustomPrompts ?: customPrompts
+          +                val customPromptText = localPromptPair?.let { "${it.first}\n\n${it.second}" }
                            val overBudget = LocalDictionaryPostProcessor.exceedsLocalInputBudget(
                                planText.modelId,
                                AiTask.ASK_AI_CARD,
@@ -2053,7 +2106,7 @@ jobs:
                            )
                            if (overBudget) {
                                if (!plan.egressAllowed) {
-          @@ -2489,12 +2492,22 @@
+          @@ -2489,12 +2494,22 @@
                                }
                            } else {
                                val tplVer = resolveInstalledSlmTemplateVersion(planText.modelId)
@@ -2063,10 +2116,10 @@ jobs:
           -                        templateVersion = tplVer,
           -                        preferEnglish = if (AppStrings.isChinese(settings.appLanguage)) null else true
           -                    )
-          +                    val prompt = if (customPrompts != null) {
+          +                    val prompt = if (localPromptPair != null) {
           +                        LocalPromptPair(
-          +                            systemPrompt = customPrompts.first,
-          +                            userPrompt = customPrompts.second,
+          +                            systemPrompt = localPromptPair.first,
+          +                            userPrompt = localPromptPair.second,
           +                            maxTokens = 384,
           +                            templateVersion = tplVer,
           +                            temperature = settings.llmConfig.temperature
@@ -2082,12 +2135,12 @@ jobs:
                                val localRes = executeLocalSlmPrompt(
                                    modelId = planText.modelId,
                                    taskName = AiTask.ASK_AI_CARD.name,
-          @@ -2514,7 +2527,11 @@
+          @@ -2514,7 +2529,11 @@
                                                rawTranscript = cleanQ,
                                                finalOutput = cleaned,
                                                latencyMs = elapsed,
           -                                    modeSummary = "问AI · 本机 $slmTag",
-          +                                    modeSummary = if (customPrompts != null) {
+          +                                    modeSummary = if (localPromptPair != null) {
           +                                        "$modeSummaryLabel · 本机 $slmTag"
           +                                    } else {
           +                                        "问AI · 本机 $slmTag"
@@ -2095,7 +2148,7 @@ jobs:
                                                llmLatencyMs = elapsed,
                                                diagnosticLog = "Local AskAI [$slmTag]: ${elapsed} ms${if (metrics.isNotBlank()) " ($metrics)" else ""}",
                                                executionSource = ExecutionSource.LOCAL,
-          @@ -2543,7 +2560,7 @@
+          @@ -2543,7 +2562,7 @@
                            )
                        }
 
@@ -2104,7 +2157,7 @@ jobs:
                            query = query,
                            targetAppName = targetAppName,
                            dictionary = settings.dictionary,
-          @@ -2638,7 +2655,7 @@
+          @@ -2638,7 +2657,7 @@
                                rawTranscript = query,
                                finalOutput = output.trim(),
                                latencyMs = elapsed,
@@ -3024,8 +3077,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=153/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi8/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=154/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi9/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -3082,6 +3135,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi8
+          name: TypeFree-4.1.0-wubi9
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
