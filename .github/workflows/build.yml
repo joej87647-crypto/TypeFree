@@ -84,7 +84,7 @@ jobs:
            import android.view.accessibility.AccessibilityEvent
            import android.view.accessibility.AccessibilityNodeInfo
            import android.view.accessibility.AccessibilityWindowInfo
-          @@ -360,6 +367,199 @@
+          @@ -360,6 +367,219 @@
                        }
                    }
                    return fallbackCtx
@@ -229,17 +229,32 @@ jobs:
           +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
           +        val full = captureAccessibilityScreenshot() ?: return ""
           +        val imeTop = detectVisibleImeTopPx()
-          +        val cropHeight = if (imeTop in 1 until full.height) {
-          +            imeTop
+          +        val density = resources.displayMetrics.density
+          +        val statusBarResId = resources.getIdentifier("status_bar_height", "dimen", "android")
+          +        val statusBarHeightPx = if (statusBarResId > 0) {
+          +            resources.getDimensionPixelSize(statusBarResId)
           +        } else {
-          +            (full.height * 0.55f).toInt().coerceIn(1, full.height)
+          +            (24f * density).toInt()
+          +        }
+          +        // Skip the status bar and the chat app's title bar at the top.
+          +        val topSkipPx = (statusBarHeightPx + 48f * density).toInt().coerceIn(0, full.height / 3)
+          +        // Fall back to 52% when the IME window top cannot be resolved.
+          +        val imeTopSafe = if (imeTop in 1 until full.height) imeTop else (full.height * 0.52f).toInt()
+          +        // Skip the per-app input/tool bar sitting immediately above the keyboard.
+          +        val bottomSkipPx = (40f * density).toInt()
+          +        val cropBottom = (imeTopSafe - bottomSkipPx).coerceIn(1, full.height)
+          +        val cropTop = topSkipPx.coerceIn(0, (cropBottom - 1).coerceAtLeast(0))
+          +        val cropHeight = (cropBottom - cropTop).coerceAtLeast(1)
+          +        if (cropHeight < 32) {
+          +            runCatching { full.recycle() }
+          +            return ""
           +        }
           +        val cropped: Bitmap
           +        try {
-          +            cropped = if (cropHeight >= full.height) {
+          +            cropped = if (cropTop == 0 && cropHeight >= full.height) {
           +                full
           +            } else {
-          +                Bitmap.createBitmap(full, 0, 0, full.width, cropHeight).also { full.recycle() }
+          +                Bitmap.createBitmap(full, 0, cropTop, full.width, cropHeight).also { full.recycle() }
           +            }
           +        } catch (_: Throwable) {
           +            runCatching { full.recycle() }
@@ -280,7 +295,12 @@ jobs:
           +                }
           +            }
           +        }
-          +        return recognized.trim().let { if (it.length <= maxChars) it else it.takeLast(maxChars) }
+          +        val cleaned = recognized.trim()
+          +        android.util.Log.d(
+          +            "TypeFreeChatCopilot",
+          +            "ocr: top=$cropTop bottom=$cropBottom imeTop=$imeTop topSkip=$topSkipPx chars=${cleaned.length}"
+          +        )
+          +        return cleaned.let { if (it.length <= maxChars) it else it.takeLast(maxChars) }
                }
 
                private val editableScanNodeAccess = object : EditableScanNodeAccess<AccessibilityNodeInfo> {
@@ -673,7 +693,7 @@ jobs:
            }
 
            enum class ShiftKeyState {
-          @@ -285,7 +286,11 @@
+          @@ -285,7 +286,12 @@
                val aiInlineInputTarget: AiInlineInputTarget? = null,
                val aiInlineInputBuffer: String = "",
                val aiInlineInputCursor: Int = 0,
@@ -682,11 +702,12 @@ jobs:
           +    val chatStrategistDrafts: List<String> = emptyList(),
           +    val isChatStrategistLoading: Boolean = false,
           +    val chatStrategistError: String? = null,
-          +    val chatStrategistContextChars: Int = 0
+          +    val chatStrategistContextChars: Int = 0,
+          +    val chatStrategistContextPreview: String = ""
            ) {
                val isAiInlineInputActive: Boolean
                    get() = aiInlineInputTarget != null
-          @@ -354,6 +359,7 @@
+          @@ -354,6 +360,7 @@
                val resolvedVoiceSubPanel: VoiceSubPanel
                    get() = when {
                        voiceSubPanel == VoiceSubPanel.ASK_AI_CARD -> VoiceSubPanel.ASK_AI_CARD
@@ -1015,7 +1036,7 @@ jobs:
 
                fun openAskAiCardPanel() {
                    host.performKeyFeedback(strong = false)
-          @@ -1902,6 +1906,278 @@
+          @@ -1902,6 +1906,302 @@
                            }
                        )
                    }
@@ -1039,6 +1060,7 @@ jobs:
           +                    chatStrategistDrafts = emptyList(),
           +                    chatStrategistError = message,
           +                    chatStrategistContextChars = 0,
+          +                    chatStrategistContextPreview = "",
           +                    isClipboardOpen = false,
           +                    isExpressionPanelOpen = false,
           +                    isToolPanelOpen = false,
@@ -1089,6 +1111,7 @@ jobs:
           +                chatStrategistDrafts = emptyList(),
           +                chatStrategistError = null,
           +                chatStrategistContextChars = 0,
+          +                chatStrategistContextPreview = "",
           +                isClipboardOpen = false,
           +                isExpressionPanelOpen = false,
           +                isToolPanelOpen = false,
@@ -1100,9 +1123,9 @@ jobs:
           +            val settings = host.repository.settings.value
           +            val noTextMessage = AppStrings.pick(
           +                settings.appLanguage,
-          +                "没有读到聊天内容。请先打开聊天窗口并保持屏幕可见，再点一次军师。",
-          +                "No chat text found. Open the chat window and keep it visible, then tap Copilot again.",
-          +                "沒有讀到聊天內容。請先開啟聊天視窗並保持螢幕可見，再點一次軍師。"
+          +                "没有读到有效聊天内容（已排除状态栏、标题栏和输入栏）。请打开聊天窗口并保持屏幕可见，再点一次军师。",
+          +                "No usable chat text found (status bar, title bar and input bar are excluded). Open the chat window and keep it visible, then tap Copilot again.",
+          +                "沒有讀到有效聊天內容（已排除狀態列、標題列和輸入列）。請開啟聊天視窗並保持螢幕可見，再點一次軍師。"
           +            )
           +
           +            val rawFromNodes = withContext(Dispatchers.Main.immediate) {
@@ -1127,19 +1150,34 @@ jobs:
           +                    it.copy(
           +                        isChatStrategistLoading = false,
           +                        chatStrategistDrafts = emptyList(),
-          +                        chatStrategistError = noTextMessage
+          +                        chatStrategistError = noTextMessage,
+          +                        chatStrategistContextPreview = ""
           +                    )
           +                }
           +                return@launch
           +            }
           +
-          +            val redaction = LocalPiiRedactor.redactText(rawContext)
+          +            val filteredContext = ChatStrategistSupport.filterChatContext(rawContext)
+          +            if (filteredContext.isBlank()) {
+          +                host.stateFlow.update {
+          +                    it.copy(
+          +                        isChatStrategistLoading = false,
+          +                        chatStrategistDrafts = emptyList(),
+          +                        chatStrategistError = noTextMessage,
+          +                        chatStrategistContextPreview = ""
+          +                    )
+          +                }
+          +                return@launch
+          +            }
+          +
+          +            val redaction = LocalPiiRedactor.redactText(filteredContext)
           +            val redactedContext = redaction.redactedText.trim()
           +            if (redactedContext.isBlank()) {
           +                host.stateFlow.update {
           +                    it.copy(
           +                        isChatStrategistLoading = false,
           +                        chatStrategistDrafts = emptyList(),
+          +                        chatStrategistContextPreview = "",
           +                        chatStrategistError = AppStrings.pick(
           +                            settings.appLanguage,
           +                            "聊天内容脱敏后为空，请重试。",
@@ -1151,7 +1189,12 @@ jobs:
           +                return@launch
           +            }
           +
-          +            host.stateFlow.update { it.copy(chatStrategistContextChars = redactedContext.length) }
+          +            host.stateFlow.update {
+          +                it.copy(
+          +                    chatStrategistContextChars = redactedContext.length,
+          +                    chatStrategistContextPreview = redactedContext
+          +                )
+          +            }
           +
           +            val isChinese = AppStrings.isChinese(settings.appLanguage)
           +            val routePlan = runCatching {
@@ -1239,7 +1282,8 @@ jobs:
           +                voiceSubPanel = VoiceSubPanel.NONE,
           +                isChatStrategistLoading = false,
           +                chatStrategistError = null,
-          +                chatStrategistDrafts = emptyList()
+          +                chatStrategistDrafts = emptyList(),
+          +                chatStrategistContextPreview = ""
           +            )
           +        }
           +    }
@@ -1280,7 +1324,8 @@ jobs:
           +                undoSnapshot = host.peekTopUndoSnapshot(),
           +                isChatStrategistLoading = false,
           +                chatStrategistError = null,
-          +                chatStrategistDrafts = emptyList()
+          +                chatStrategistDrafts = emptyList(),
+          +                chatStrategistContextPreview = ""
           +            )
           +        }
           +        host.showQuickActionToast(
@@ -1501,7 +1546,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi9"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi10"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -1509,7 +1554,7 @@ jobs:
           new file mode 100644
           --- /dev/null
           +++ b/app/src/main/java/com/typefree/ime/ime/panels/ChatStrategistPanel.kt
-          @@ -0,0 +1,441 @@
+          @@ -0,0 +1,512 @@
           +package com.typefree.ime.ime.panels
           +
           +import androidx.compose.foundation.background
@@ -1523,6 +1568,7 @@ jobs:
           +import androidx.compose.foundation.layout.fillMaxSize
           +import androidx.compose.foundation.layout.fillMaxWidth
           +import androidx.compose.foundation.layout.height
+          +import androidx.compose.foundation.layout.heightIn
           +import androidx.compose.foundation.layout.padding
           +import androidx.compose.foundation.layout.size
           +import androidx.compose.foundation.layout.width
@@ -1534,6 +1580,10 @@ jobs:
           +import androidx.compose.material3.Icon
           +import androidx.compose.material3.Text
           +import androidx.compose.runtime.Composable
+          +import androidx.compose.runtime.getValue
+          +import androidx.compose.runtime.mutableStateOf
+          +import androidx.compose.runtime.remember
+          +import androidx.compose.runtime.setValue
           +import androidx.compose.ui.Alignment
           +import androidx.compose.ui.Modifier
           +import androidx.compose.ui.draw.clip
@@ -1568,6 +1618,8 @@ jobs:
           +    val isLoading = uiState.isChatStrategistLoading
           +    val errorMessage = uiState.chatStrategistError
           +    val contextChars = uiState.chatStrategistContextChars
+          +    val contextPreview = uiState.chatStrategistContextPreview
+          +    var showPreview by remember { mutableStateOf(false) }
           +
           +    Column(
           +        modifier = Modifier
@@ -1669,6 +1721,26 @@ jobs:
           +                        modifier = Modifier.size(11.dp)
           +                    )
           +                }
+          +            }
+          +        }
+          +
+          +        if (showPreview && contextPreview.isNotBlank()) {
+          +            Box(
+          +                modifier = Modifier
+          +                    .fillMaxWidth()
+          +                    .heightIn(max = 120.dp)
+          +                    .clip(RoundedCornerShape(10.dp))
+          +                    .background(palette.keyCapBg)
+          +                    .border(1.dp, palette.keyBorder, RoundedCornerShape(10.dp))
+          +                    .verticalScroll(rememberScrollState())
+          +                    .padding(horizontal = 10.dp, vertical = 8.dp)
+          +            ) {
+          +                Text(
+          +                    text = contextPreview,
+          +                    color = palette.keyTextPrimary,
+          +                    fontSize = 11.sp,
+          +                    lineHeight = 16.sp
+          +                )
           +            }
           +        }
           +
@@ -1806,17 +1878,37 @@ jobs:
           +            }
           +        }
           +
-          +        Text(
-          +            text = tr(
-          +                "聊天内容只在本机脱敏后发送，不保存记录。",
-          +                "Chat text is redacted on-device before sending and is not saved.",
-          +                "聊天內容只在本機脫敏後傳送，不儲存記錄。"
-          +            ),
-          +            color = palette.keyTextMuted,
-          +            fontSize = 10.sp,
-          +            maxLines = 1,
-          +            overflow = TextOverflow.Ellipsis
-          +        )
+          +        Row(
+          +            modifier = Modifier.fillMaxWidth(),
+          +            verticalAlignment = Alignment.CenterVertically
+          +        ) {
+          +            Text(
+          +                text = tr(
+          +                    "聊天内容只在本机脱敏后发送，不保存记录。",
+          +                    "Chat text is redacted on-device before sending and is not saved.",
+          +                    "聊天內容只在本機脫敏後傳送，不儲存記錄。"
+          +                ),
+          +                color = palette.keyTextMuted,
+          +                fontSize = 10.sp,
+          +                maxLines = 1,
+          +                overflow = TextOverflow.Ellipsis,
+          +                modifier = Modifier.weight(1f)
+          +            )
+          +            if (contextPreview.isNotBlank()) {
+          +                Spacer(modifier = Modifier.width(8.dp))
+          +                Text(
+          +                    text = if (showPreview) {
+          +                        tr("收起原文", "Hide", "收起原文")
+          +                    } else {
+          +                        tr("查看原文", "View text", "查看原文")
+          +                    },
+          +                    color = CopilotIndigo,
+          +                    fontSize = 10.sp,
+          +                    fontWeight = FontWeight.SemiBold,
+          +                    modifier = Modifier.clickable { showPreview = !showPreview }
+          +                )
+          +            }
+          +        }
           +    }
           +}
           +
@@ -1913,6 +2005,30 @@ jobs:
           +            user = header + context + draftPart + footer
           +        }
           +        return system to user
+          +    }
+          +
+          +    /**
+          +     * Drops OCR-only chrome that can still leak past the crop:
+          +     * chat timestamps and small status/network fragments.
+          +     */
+          +    fun filterChatContext(rawText: String): String {
+          +        val lines = rawText
+          +            .replace("\r\n", "\n")
+          +            .replace('\r', '\n')
+          +            .split('\n')
+          +            .map { it.trim() }
+          +            .filter { it.isNotEmpty() }
+          +        val timeOnly = Regex("""^\d{1,2}[:：]\d{2}(\s*[AaPp][Mm])?$""")
+          +        val systemOnly = Regex("""(?i)^(?:KB/S|MB/S|KBPS|MBPS|[2345]G|LTE|WIFI|WLAN|\d{1,3}%?)$""")
+          +        return lines
+          +            .filterNot { line ->
+          +                timeOnly.matches(line) ||
+          +                    systemOnly.matches(line) ||
+          +                    line.contains("KB/S", ignoreCase = true) ||
+          +                    line.contains("MB/S", ignoreCase = true)
+          +            }
+          +            .joinToString("\n")
+          +            .trim()
           +    }
           +
           +    fun parseDrafts(rawOutput: String, limit: Int = 3): List<String> {
@@ -3077,8 +3193,8 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=154/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi9/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=155/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi10/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -3135,6 +3251,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi9
+          name: TypeFree-4.1.0-wubi10
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
