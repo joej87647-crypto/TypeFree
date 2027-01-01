@@ -868,7 +868,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi5"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi6"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -1861,14 +1861,41 @@ jobs:
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=150/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi5/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=151/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi6/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
 
       - name: Fetch sherpa-onnx and llama.cpp
         run: bash scripts/fetch_offline_deps.sh
+
+      - name: Upgrade Chinese lexicon to v4.1.1 (153k)
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import urllib.request
+
+          BASE = "https://raw.githubusercontent.com/dengxuezhao/TypeFree/v4.1.1/app/src/main/assets/rime/cn_dicts/"
+          FILES = {
+              "base.dict.yaml": "eeaeb8d181c265cd3dae79faa8052d3c8cc6e15c7e82cb575ec5366baaaf01b6",
+              "8105.dict.yaml": "cdde2f103de0e4d2952c5a4d7f49988465e2ccfe5031f650ed38f90a89619bac",
+          }
+          out_dir = pathlib.Path("app/src/main/assets/rime/cn_dicts")
+          for name, expected in FILES.items():
+              request = urllib.request.Request(BASE + name, headers={"User-Agent": "Mozilla/5.0"})
+              data = urllib.request.urlopen(request, timeout=180).read()
+              actual = hashlib.sha256(data).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"[lexicon] sha256 mismatch for {name}: {actual}")
+              if b"\n...\n" not in data:
+                  raise SystemExit(f"[lexicon] separator missing in {name}")
+              (out_dir / name).write_bytes(data)
+              body = data.decode("utf-8").split("\n...\n", 1)[1]
+              rows = sum(1 for line in body.splitlines() if line.strip() and not line.startswith("#"))
+              print(f"[lexicon] {name}: {rows} entries, sha256={actual[:16]}")
+          PY
 
       - name: Configure fixed release signing
         env:
@@ -1892,6 +1919,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi5
+          name: TypeFree-4.1.0-wubi6
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
