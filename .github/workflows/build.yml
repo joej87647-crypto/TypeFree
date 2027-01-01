@@ -64,8 +64,8 @@ jobs:
           +            } else {
           +                true
           +            }
-          +            val resolvedEnterSwipeTogglePinyinEnabled = if (raw.contains("\"enterSwipeTogglePinyinEnabled\"")) {
-          +                parsed.enterSwipeTogglePinyinEnabled
+          +            val resolvedSpaceSwipeTogglePinyinEnabled = if (raw.contains("\"spaceSwipeTogglePinyinEnabled\"")) {
+          +                parsed.spaceSwipeTogglePinyinEnabled
                        } else {
                            false
                        }
@@ -131,7 +131,7 @@ jobs:
                            predictionEnabled = resolvedPredictionEnabled,
                            aiCompletionEnabled = resolvedAiCompletionEnabled,
           +                sentenceMemoryEnabled = resolvedSentenceMemoryEnabled,
-          +                enterSwipeTogglePinyinEnabled = resolvedEnterSwipeTogglePinyinEnabled,
+          +                spaceSwipeTogglePinyinEnabled = resolvedSpaceSwipeTogglePinyinEnabled,
                            manualIncognitoMode = resolvedManualIncognitoMode,
                            inputStatsEnabled = resolvedInputStatsEnabled,
                            onboardingCompleted = if (raw.contains("\"onboardingCompleted\"")) {
@@ -160,7 +160,7 @@ jobs:
                val predictionEnabled: Boolean = true,
                val aiCompletionEnabled: Boolean = false,
           +    val sentenceMemoryEnabled: Boolean = true,
-          +    val enterSwipeTogglePinyinEnabled: Boolean = false,
+          +    val spaceSwipeTogglePinyinEnabled: Boolean = false,
                val manualIncognitoMode: Boolean = false, // 手动无痕模式开关（开启后强制阻断个人词库/预测/剪贴板/历史音频）
                val inputStatsEnabled: Boolean = true, // 端侧纯数字表达统计开关（仅按日累计纯数字，0正文；无痕/密码框自动跳过）
                val onboardingCompleted: Boolean = false, // 首次安装 4 步引导完成标记（老版本升级自动置 true）
@@ -190,12 +190,21 @@ jobs:
                spaceRightSymbol: String? = null,
           -    nineGridSideSymbols: List<String> = NineGridErgonomicsPolicy.NINE_GRID_SIDE_SYMBOLS
           +    nineGridSideSymbols: List<String> = NineGridErgonomicsPolicy.NINE_GRID_SIDE_SYMBOLS,
-          +    enterSwipeTogglePinyinEnabled: Boolean = false,
-          +    onEnterSwipeTogglePinyin: () -> Unit = {}
+          +    spaceSwipeTogglePinyinEnabled: Boolean = false,
+          +    onSpaceSwipeTogglePinyin: () -> Unit = {}
            ) {
                val palette = LocalTypeFreeKeyboardPalette.current
                val metrics = LocalKeyboardMetrics.current
-          @@ -1274,9 +1277,9 @@
+          @@ -1164,6 +1167,8 @@
+                                   onTap = onInsertSpace,
+                                   onMoveCursorByStep = onMoveCursorByStep,
+                                   onLongPressToggleLanguage = onToggleFlypyLanguageMode,
+          +                        spaceSwipeTogglePinyinEnabled = spaceSwipeTogglePinyinEnabled,
+          +                        onSpaceSwipeTogglePinyin = onSpaceSwipeTogglePinyin,
+                                   onHoldStartInPlaceVoice = onHoldStartInPlaceVoice,
+                                   onHoldReleaseInPlaceVoice = onHoldReleaseInPlaceVoice,
+                                   modifier = Modifier
+          @@ -1274,9 +1279,9 @@
                                    isPrimaryAction && enterPressed -> palette.primaryMicSolid.copy(alpha = 0.86f)
                                    isPrimaryAction -> palette.primaryMicSolid
                                    enterPressed -> palette.keyBorder
@@ -208,34 +217,7 @@ jobs:
 
                                Box(
                                    modifier = Modifier
-          @@ -1287,6 +1290,26 @@
-                                           indication = null,
-                                           onClick = onEnterOrNewline
-                                       )
-          +                            .pointerInput(enterSwipeTogglePinyinEnabled) {
-          +                                if (!enterSwipeTogglePinyinEnabled) return@pointerInput
-          +                                awaitEachGesture {
-          +                                    val down = awaitFirstDown(requireUnconsumed = false)
-          +                                    val startY = down.position.y
-          +                                    val startX = down.position.x
-          +                                    while (true) {
-          +                                        val event = awaitPointerEvent()
-          +                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-          +                                        if (!change.pressed) break
-          +                                        val dy = change.position.y - startY
-          +                                        val dx = change.position.x - startX
-          +                                        if (dy <= -36.dp.toPx() && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
-          +                                            change.consume()
-          +                                            onEnterSwipeTogglePinyin()
-          +                                            break
-          +                                        }
-          +                                    }
-          +                                }
-          +                            }
-                                       .padding(horizontal = KEY_CELL_HPAD, vertical = rowVPad)
-                               ) {
-                                   TactileKeycapSurface(
-          @@ -1377,9 +1400,30 @@
+          @@ -1377,9 +1382,30 @@
                modifier: Modifier = Modifier,
                content: @Composable BoxScope.() -> Unit
            ) {
@@ -266,7 +248,7 @@ jobs:
 
                Box(
                    modifier = modifier
-          @@ -1388,23 +1432,37 @@
+          @@ -1388,23 +1414,37 @@
                            translationY = if (isPressed) pressTranslatePx else 0f
                        }
                        .clip(shape)
@@ -309,7 +291,72 @@ jobs:
                }
            }
 
-          @@ -1992,13 +2050,13 @@
+          @@ -1737,6 +1777,8 @@
+               onTap: () -> Unit,
+               onMoveCursorByStep: (Int) -> Unit = {},
+               onLongPressToggleLanguage: (() -> Unit)? = null,
+          +    spaceSwipeTogglePinyinEnabled: Boolean = false,
+          +    onSpaceSwipeTogglePinyin: (() -> Unit)? = null,
+               onHoldStartInPlaceVoice: (() -> Unit)? = null,
+               onHoldReleaseInPlaceVoice: (() -> Unit)? = null,
+               modifier: Modifier = Modifier
+          @@ -1753,6 +1795,8 @@
+               val currentOnTap by rememberUpdatedState(onTap)
+               val currentOnMoveCursor by rememberUpdatedState(onMoveCursorByStep)
+               val currentOnLongPressToggleLanguage by rememberUpdatedState(onLongPressToggleLanguage)
+          +    val currentSpaceSwipeTogglePinyinEnabled by rememberUpdatedState(spaceSwipeTogglePinyinEnabled)
+          +    val currentOnSpaceSwipeTogglePinyin by rememberUpdatedState(onSpaceSwipeTogglePinyin)
+               val currentOnHoldStartVoice by rememberUpdatedState(onHoldStartInPlaceVoice)
+               val currentOnHoldReleaseVoice by rememberUpdatedState(onHoldReleaseInPlaceVoice)
+               val currentSpaceAction by rememberUpdatedState(spaceLongPressAction)
+          @@ -1826,25 +1870,37 @@
+                                           val frameDx = pos.x - lastX
+                                           lastX = pos.x
+
+          +                                val spaceSwipeUpVertical =
+          +                                    totalDy <= -swipeUpThresholdPx && abs(totalDy) > abs(totalDx)
+          +                                val spaceSwipeUpHandled = if (currentSpaceSwipeTogglePinyinEnabled) {
+          +                                    currentOnSpaceSwipeTogglePinyin != null && spaceSwipeUpVertical
+          +                                } else {
+          +                                    currentOnLongPressToggleLanguage != null &&
+          +                                        ImeLogic.shouldSwipeUpSpaceToggleLanguage(
+          +                                            fiveKeyBottomRow = currentFiveKeyBottomRow,
+          +                                            spaceLongPressAction = actionAtDown,
+          +                                            dxPx = totalDx,
+          +                                            dyPx = totalDy,
+          +                                            thresholdPx = swipeUpThresholdPx
+          +                                        )
+          +                                }
+          +
+                                           if (
+                                               !holdTriggered &&
+                                               !slidingActive &&
+                                               !swipedUp &&
+                                               !cancelled &&
+          -                                    currentOnLongPressToggleLanguage != null &&
+          -                                    ImeLogic.shouldSwipeUpSpaceToggleLanguage(
+          -                                        fiveKeyBottomRow = currentFiveKeyBottomRow,
+          -                                        spaceLongPressAction = actionAtDown,
+          -                                        dxPx = totalDx,
+          -                                        dyPx = totalDy,
+          -                                        thresholdPx = swipeUpThresholdPx
+          -                                    )
+          +                                    spaceSwipeUpHandled
+                                           ) {
+                                               swipedUp = true
+                                               holdJob?.cancel()
+                                               change.consume()
+                                               keyFeedback.onTouchFeedback(HapticTier.GESTURE_CONFIRM, view, KeySoundType.NONE, false)
+          -                                    currentOnLongPressToggleLanguage?.invoke()
+          +                                    if (currentSpaceSwipeTogglePinyinEnabled) {
+          +                                        currentOnSpaceSwipeTogglePinyin?.invoke()
+          +                                    } else {
+          +                                        currentOnLongPressToggleLanguage?.invoke()
+          +                                    }
+                                           } else if (!holdTriggered && !swipedUp && !slidingActive && abs(totalDx) >= slideActivatePx) {
+                                               slidingActive = true
+                                               isCursorSliding = true
+          @@ -1992,13 +2048,13 @@
                    TactileKeycapSurface(
                        isPressed = isPressed,
                        cornerRadius = FUNC_KEY_CORNER,
@@ -385,7 +432,7 @@ jobs:
                data object ToggleToolPanelScheme : ImeUiAction
                data object ToggleToolPanelDoublePinyinSub : ImeUiAction
                data class SelectInputScheme(val scheme: InputScheme) : ImeUiAction
-          +    data object EnterSwipeTogglePinyin : ImeUiAction
+          +    data object SpaceSwipeTogglePinyin : ImeUiAction
                data class SelectDoublePinyinLayout(val layout: DoublePinyinLayout) : ImeUiAction
                data class SelectKeyboardHeightLevel(val level: Int) : ImeUiAction
                data class SelectKeyboardHeightMode(val mode: KeyboardHeightMode) : ImeUiAction
@@ -447,16 +494,18 @@ jobs:
                    )
 
                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-          @@ -472,6 +507,8 @@
+          @@ -472,6 +507,10 @@
                                                    onSwipeUpBackspaceClear = { onAction(ImeUiAction.ClearInputBox) },
                                                    onEditorShortcutAction = onEditorShortcutAction,
                                                    onEnterOrNewline = onEnterOrNewline,
-          +                                        enterSwipeTogglePinyinEnabled = settings.enterSwipeTogglePinyinEnabled,
-          +                                        onEnterSwipeTogglePinyin = { onAction(ImeUiAction.EnterSwipeTogglePinyin) },
+          +                                        spaceSwipeTogglePinyinEnabled = settings.spaceSwipeTogglePinyinEnabled &&
+          +                                            (uiState.activeInputScheme == InputScheme.RIME_CUSTOM ||
+          +                                                uiState.activeInputScheme == InputScheme.RIME_PINYIN),
+          +                                        onSpaceSwipeTogglePinyin = { onAction(ImeUiAction.SpaceSwipeTogglePinyin) },
                                                    onSwitchToVoice = { onSelectTabMode(KeyboardTabMode.VOICE) },
                                                    onSwitchSystemIme = onSwitchKeyboard,
                                                    onHideKeyboard = onHideKeyboard,
-          @@ -629,7 +666,6 @@
+          @@ -629,7 +668,6 @@
                            modifier = Modifier
                                .fillMaxWidth()
                                .height(metrics.liftHeight)
@@ -481,7 +530,7 @@ jobs:
                        ImeUiAction.Backspace -> typingController.deleteBackward()
                        is ImeUiAction.BackspaceRepeat -> typingController.deleteBackward(repeatTick = action.repeatTick)
                        ImeUiAction.EnterOrNewline -> performEnterOrNewline()
-          +            ImeUiAction.EnterSwipeTogglePinyin -> toggleWubiPinyinByEnterSwipe()
+          +            ImeUiAction.SpaceSwipeTogglePinyin -> toggleWubiPinyinBySpaceSwipe()
                        ImeUiAction.HideKeyboard -> hideKeyboardSelf()
                        ImeUiAction.SwitchKeyboard -> switchKeyboard()
                        ImeUiAction.ShowImePicker -> showImePicker()
@@ -491,9 +540,9 @@ jobs:
                    applySchemeSelectionFromIme(InputScheme.RIME_DOUBLE_PINYIN_FLYPY, layout)
           +    }
           +
-          +    private fun toggleWubiPinyinByEnterSwipe() {
+          +    private fun toggleWubiPinyinBySpaceSwipe() {
           +        val settingsSnap = repository.settings.value
-          +        if (!settingsSnap.enterSwipeTogglePinyinEnabled) return
+          +        if (!settingsSnap.spaceSwipeTogglePinyinEnabled) return
           +        val next = when (settingsSnap.inputScheme) {
           +            InputScheme.RIME_CUSTOM -> InputScheme.RIME_PINYIN
           +            InputScheme.RIME_PINYIN -> InputScheme.RIME_CUSTOM
@@ -808,7 +857,7 @@ jobs:
                    const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
                    const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
           -        const val BUILTIN_ASSETS_VERSION = "4.0.9-prism5"
-          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi1"
+          +        const val BUILTIN_ASSETS_VERSION = "4.1.0-wubi4"
 
                    val OPENCC_ASSET_FILES = listOf(
                        "opencc/s2tw.json",
@@ -1239,18 +1288,18 @@ jobs:
                        schemaId = activeSchemaId
                    )
 
-          +        // 回车键上滑切换全拼（五笔 ↔ 全拼）
+          +        // 空白键（空格键）上滑切换全拼（五笔 ↔ 全拼）
           +        MochiGroupedCard {
           +            PreferenceSwitchRow(
-          +                title = tr("回车键上滑切换全拼", "Swipe up Enter to toggle Pinyin", "Enter 上滑切換全拼"),
+          +                title = tr("空白键上滑切换全拼", "Swipe up Space to toggle Pinyin", "空白鍵上滑切換全拼"),
           +                subtitle = tr(
-          +                    "开启后，在回车键上滑可在五笔与全拼输入之间快速切换",
-          +                    "When on, swiping up on Enter switches between Wubi and full Pinyin",
-          +                    "開啟後，在 Enter 鍵上滑可在五筆與全拼輸入之間快速切換"
+          +                    "开启后，在空白键上滑可在五笔与全拼输入之间快速切换",
+          +                    "When on, swiping up on the Space key switches between Wubi and full Pinyin",
+          +                    "開啟後，在空白鍵上滑可在五筆與全拼輸入之間快速切換"
           +                ),
-          +                checked = settings.enterSwipeTogglePinyinEnabled,
+          +                checked = settings.spaceSwipeTogglePinyinEnabled,
           +                onCheckedChange = { enabled ->
-          +                    repository.updateSettings { it.copy(enterSwipeTogglePinyinEnabled = enabled) }
+          +                    repository.updateSettings { it.copy(spaceSwipeTogglePinyinEnabled = enabled) }
           +                }
           +            )
           +        }
@@ -1771,14 +1820,19 @@ jobs:
               out.append((t, c, squeezed(w)))
 
           added = 0
+          skipped_zero = 0
           for t, c, w in entries:
               if len(t) == 1 and len(c) == 4:
+                  sw = squeezed(w)
                   for k in (3, 2):
                       pc = c[:k]
                       if (t, pc) not in seen:
                           seen.add((t, pc))
-                          out.append((t, pc, squeezed(w)))
-                          added += 1
+                          if sw >= 1:
+                              out.append((t, pc, sw))
+                              added += 1
+                          else:
+                              skipped_zero += 1
 
           new_body = [f"{t}\t{c}\t{w}" for t, c, w in out]
           new_raw = "\n".join(head + new_body) + "\n"
@@ -1790,14 +1844,14 @@ jobs:
                       data = new_raw.encode("utf-8")
                   zout.writestr(item, data)
           shutil.move(tmp, ZIP)
-          print(f"[boost] entries {len(entries)} -> {len(out)} (+{added} brief)")
+          print(f"[boost] entries {len(entries)} -> {len(out)} (+{added} brief, skipped {skipped_zero} zero-weight)")
           PY
 
       - name: Disable update check and set version
         run: |
           sed -i 's#https://api.github.com/repos/dengxuezhao/TypeFree/releases/latest#https://127.0.0.1:1/update-disabled#' app/src/main/java/com/typefree/ime/network/AppUpdateChecker.kt
-          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=147/' gradle.properties
-          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi2/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_CODE=.*/TYPEFREE_VERSION_CODE=149/' gradle.properties
+          sed -i 's/^TYPEFREE_VERSION_NAME=.*/TYPEFREE_VERSION_NAME=4.1.0-wubi4/' gradle.properties
 
       - name: Fetch librime and Boost
         run: bash rime/src/main/cpp/fetch_librime_deps.sh
@@ -1813,6 +1867,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: TypeFree-4.1.0-wubi2
+          name: TypeFree-4.1.0-wubi4
           path: app/build/outputs/apk/standard/release/*.apk
           if-no-files-found: error
